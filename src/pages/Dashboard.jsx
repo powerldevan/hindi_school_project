@@ -100,6 +100,7 @@ function Dashboard({ role, username, userId }) {
     { title: 'Prayers', hindi: 'प्रार्थनाएँ' },
     { title: 'Spelling Bee', hindi: 'वर्तनी प्रतियोगिता' },
     { title: 'Sample Exam', hindi: 'नमूना परीक्षा' },
+    { title: 'Study Links', hindi: 'अध्ययन लिंक' },
   ];
 
   // Full Calendar Month Configurations
@@ -814,12 +815,95 @@ function Dashboard({ role, username, userId }) {
               ? 'Spelling Bee Study Portal (वर्तनी प्रतियोगिता अध्ययन सामग्री)'
               : activeTab === 'Resources' && selectedSubItem === 'Sample Exam'
               ? 'Sample Exams & Model Papers (नमूना परीक्षा)'
+              : activeTab === 'Resources' && selectedSubItem === 'Study Links'
+              ? 'Helpful Study Links & Quizlet Flashcards (अध्ययन लिंक एवं शब्दावली)'
               : selectedSubItem || activeTab}
           </h2>
 
           <div className="tab-inner-content">
-            {/* 1. SAMPLE EXAM SECTION */}
-            {activeTab === 'Resources' && selectedSubItem === 'Sample Exam' ? (
+            {/* 1. STUDY LINKS & QUIZLET SECTION */}
+            {activeTab === 'Resources' && selectedSubItem === 'Study Links' ? (
+              <div className="study-links-container">
+                <div className="study-links-intro">
+                  <p>
+                    Explore external Hindi learning websites, stories, literature archives, and interactive Quizlet flashcard sets for vocabulary practice.
+                  </p>
+                </div>
+
+                {/* General Hindi Learning Websites */}
+                <div className="links-category-section">
+                  <h3 className="links-category-title">🌐 Hindi Learning &amp; Literature Websites (हिंदी शिक्षण एवं साहित्य)</h3>
+                  <div className="links-cards-grid">
+                    <a
+                      href="http://www.kidsone.in/hindi/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="resource-link-card"
+                    >
+                      <div className="link-card-badge badge-web">Interactive Learning</div>
+                      <h4>Kidsone Hindi</h4>
+                      <p>Interactive Hindi stories, rhymes, alphabet activities, and educational games for kids.</p>
+                      <span className="link-action-text">Visit Kidsone ↗</span>
+                    </a>
+
+                    <a
+                      href="http://www.cs.colostate.edu/~malaiya/hindiint.html"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="resource-link-card"
+                    >
+                      <div className="link-card-badge badge-lit">Literature Archive</div>
+                      <h4>Hindi Literature</h4>
+                      <p>Comprehensive collection of Hindi poetry, classic literature, and cultural reading resources.</p>
+                      <span className="link-action-text">Explore Literature ↗</span>
+                    </a>
+                  </div>
+                </div>
+
+                {/* Quizlet Flashcard Links */}
+                <div className="links-category-section">
+                  <h3 className="links-category-title">🃏 Class 201 Quizlet Vocabulary Flashcards (कक्षा २०१ शब्दावली)</h3>
+                  <div className="links-cards-grid">
+                    <a
+                      href="https://quizlet.com/1205107167/hindi-lesson-1-vocabulary-flash-cards/?i=2sru16&x=1jqt"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="resource-link-card quizlet-card"
+                    >
+                      <div className="link-card-badge badge-quizlet">Quizlet Set • Lesson 1</div>
+                      <h4>201 Lesson 1 Vocabulary</h4>
+                      <p>Practice flashcards, spelling, and matching games for Class 201 Lesson 1 vocabulary.</p>
+                      <span className="link-action-text">Open in Quizlet ↗</span>
+                    </a>
+
+                    <a
+                      href="https://quizlet.com/1205109062/hindi-lesson-2-vocabulary-flash-cards/?i=2sru16&x=1jqt"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="resource-link-card quizlet-card"
+                    >
+                      <div className="link-card-badge badge-quizlet">Quizlet Set • Lesson 2</div>
+                      <h4>201 Lesson 2 Vocabulary</h4>
+                      <p>Practice flashcards, spelling, and matching games for Class 201 Lesson 2 vocabulary.</p>
+                      <span className="link-action-text">Open in Quizlet ↗</span>
+                    </a>
+
+                    <a
+                      href="https://quizlet.com/1205113741/hindi-lesson-3-vocabulary-flash-cards/?i=2sru16&x=1jqt"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="resource-link-card quizlet-card"
+                    >
+                      <div className="link-card-badge badge-quizlet">Quizlet Set • Lesson 3</div>
+                      <h4>201 Lesson 3 Vocabulary</h4>
+                      <p>Practice flashcards, spelling, and matching games for Class 201 Lesson 3 vocabulary.</p>
+                      <span className="link-action-text">Open in Quizlet ↗</span>
+                    </a>
+                  </div>
+                </div>
+              </div>
+            ) : activeTab === 'Resources' && selectedSubItem === 'Sample Exam' ? (
+              /* 2. SAMPLE EXAM SECTION */
               <div className="sample-exam-container">
                 <div className="exam-intro-banner">
                   <p>
@@ -978,7 +1062,7 @@ function Dashboard({ role, username, userId }) {
                 )}
               </div>
             ) : activeTab === 'Resources' && selectedSubItem === 'Prayers' ? (
-              /* 2. BALVIHAR PRAYERS SECTION */
+              /* 3. BALVIHAR PRAYERS SECTION */
               <div className="prayers-container">
                 <div className="prayers-header-card">
                   <div className="vhpa-badge">Accredited by Georgia Accrediting Commission | VHPA</div>
@@ -1236,7 +1320,7 @@ function Dashboard({ role, username, userId }) {
                 </div>
               </div>
             ) : activeTab === 'Resources' && selectedSubItem === 'Spelling Bee' ? (
-              /* 3. SPELLING BEE STUDY PORTAL */
+              /* 4. SPELLING BEE STUDY PORTAL */
               <div className="spellingbee-container">
                 <div className="spellingbee-header-card">
                   <div className="vhpa-motto">“सा विद्या या विमुक्तये” — Knowledge is that which liberates</div>
@@ -1426,7 +1510,7 @@ function Dashboard({ role, username, userId }) {
                 )}
               </div>
             ) : activeTab === 'Attendance' ? (
-              /* 4. Attendance Table (Editable ONLY by Admins & Teachers; saves site-wide) */
+              /* 5. Attendance Table (Editable ONLY by Admins & Teachers; saves site-wide) */
               <div className="attendance-view-container">
                 <div className="attendance-header-meta">
                   <div>
@@ -1547,7 +1631,7 @@ function Dashboard({ role, username, userId }) {
                 </div>
               </div>
             ) : activeTab === 'Calendar' ? (
-              /* 5. Calendar View */
+              /* 6. Calendar View */
               <div className="calendar-interactive-wrapper">
                 <div className="calendar-legend-bar">
                   <div className="legend-tag legend-location">
@@ -1607,7 +1691,7 @@ function Dashboard({ role, username, userId }) {
                 </div>
               </div>
             ) : activeTab === 'Class' ? (
-              /* 6. Class Agenda Date Tabs View */
+              /* 7. Class Agenda Date Tabs View */
               <div className="class-201-container">
                 <div className="exam-class-selector">
                   {classLevels.map((lvl) => (
@@ -1655,7 +1739,7 @@ function Dashboard({ role, username, userId }) {
                 </div>
               </div>
             ) : (
-              /* 7. Default View */
+              /* 8. Default View */
               <div>
                 <p className="welcome-instruction">
                   Welcome to the Balvihar Hindi School portal section (बालविहार हिंदी विद्यालय पोर्टल अनुभाग में आपका स्वागत है).
