@@ -230,7 +230,7 @@ body {
 }
 
 /* =========================================
-   Class 201 Attendance Table & ID Privacy Styles
+   Attendance Table & ID Privacy Styles
    ========================================= */
 
 .attendance-view-container {
@@ -265,6 +265,16 @@ body {
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+.save-status-pill {
+  background-color: #ebf8ff;
+  color: #2b6cb0;
+  border: 1px solid #bee3f8;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 20px;
 }
 
 .privacy-toggle-btn {
@@ -374,6 +384,11 @@ body {
   font-size: 0.84rem;
   font-weight: 700;
   color: #632313;
+}
+
+.placeholder-student-name {
+  color: #718096;
+  font-style: italic;
 }
 
 .student-email-sub {
@@ -702,7 +717,7 @@ body {
 }
 
 /* =========================================
-   Class 201 Date Tabs & Panels
+   Class Agenda Date Tabs & Panels
    ========================================= */
 
 .class-201-container {

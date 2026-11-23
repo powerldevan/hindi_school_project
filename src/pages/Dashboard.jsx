@@ -1,10 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { signOut } from 'firebase/auth';
-import { auth } from '../firebase';
+import { ref, set, onValue } from 'firebase/database';
+import { auth, rtdb } from '../firebase';
 import './Dashboard.css';
 import balviharLogo from '../assets/balvihar-logo.png';
 import vhpaLogo from '../assets/vhpa-logo.png';
+
+const STORAGE_KEY = 'balvihar_attendance_records_v1';
 
 function Dashboard({ role, username, userId }) {
   const navigate = useNavigate();
@@ -20,8 +23,11 @@ function Dashboard({ role, username, userId }) {
   const [sampleExamClass, setSampleExamClass] = useState('Class 201');
   const [sampleExamPart, setSampleExamPart] = useState('oral');
 
-  // Privacy toggle (Teachers/TAs/Admins can reveal names/emails if needed; hidden by default)
+  // Privacy toggle (Teachers/Admins can reveal names/emails if needed; hidden by default)
   const [showStudentInfo, setShowStudentInfo] = useState(false);
+
+  // Save status indicator
+  const [saveStatus, setSaveStatus] = useState('All changes saved');
 
   // Unified directory matching exact login emails to assigned IDs and roles
   const userEmail = (username || '').trim().toLowerCase();
@@ -50,14 +56,18 @@ function Dashboard({ role, username, userId }) {
     'anaya.t@balvihar.org': { id: 'BV201-09', role: 'Student' },
   };
 
-  const matchedUser = userDirectory[userEmail];
+  // Also check Firebase currentUser email if page was refreshed
+  const activeAuthEmail = (auth.currentUser?.email || userEmail).trim().toLowerCase();
+  const matchedUser = userDirectory[activeAuthEmail];
   const resolvedRole = matchedUser?.role || role || 'Student';
   const resolvedId = userId || matchedUser?.id || 'BV-USR-01';
 
   const isTeacher = resolvedRole === 'Teacher';
   const isTA = resolvedRole === 'Teaching Assistant';
   const isAdmin = resolvedRole === 'Admin';
-  const canEditAttendance = isTeacher || isTA || isAdmin;
+
+  // ONLY Admins and Teachers can edit attendance
+  const canEditAttendance = isTeacher || isAdmin;
 
   const handleLogout = async () => {
     try {
@@ -241,26 +251,47 @@ function Dashboard({ role, username, userId }) {
     { date: '5/9/2027', hindiDate: '९ मई २०२७' },
   ];
 
-  // Roster identified strictly by Student ID (emails match login credentials)
-  const class201Roster = [
-    { id: 'BV201-01', email: 'ashpal.s@balvihar.org', name: 'Ashpal Sharma' },
-    { id: 'BV201-02', email: 'krishna.s@balvihar.org', name: 'Krishna Singh' },
-    { id: 'BV201-03', email: 'vani.g@balvihar.org', name: 'Vani Gaur' },
-    { id: 'BV201-04', email: 'prathmesh.a@balvihar.org', name: 'Prathmesh Agrawal' },
-    { id: 'BV201-05', email: 'aarnik.r@balvihar.org', name: 'Aarnik Rai' },
-    { id: 'BV201-06', email: 'anaisha.k@balvihar.org', name: 'Anaisha Kumar' },
-    { id: 'BV201-07', email: 'avani.b@balvihar.org', name: 'Avani Batchu' },
-    { id: 'BV201-08', email: 'shaurya.b@balvihar.org', name: 'Shaurya Baranwal' },
-    { id: 'BV201-09', email: 'anaya.t@balvihar.org', name: 'Anaya Tiwari' },
-  ];
+  // Build rosters for all classes: Class 201 has 9 known students; all other classes have 10 students each
+  const classRosters = (() => {
+    const rosters = {
+      'Class 201': [
+        { id: 'BV201-01', email: 'ashpal.s@balvihar.org', name: 'Ashpal Sharma', isPlaceholder: false },
+        { id: 'BV201-02', email: 'krishna.s@balvihar.org', name: 'Krishna Singh', isPlaceholder: false },
+        { id: 'BV201-03', email: 'vani.g@balvihar.org', name: 'Vani Gaur', isPlaceholder: false },
+        { id: 'BV201-04', email: 'prathmesh.a@balvihar.org', name: 'Prathmesh Agrawal', isPlaceholder: false },
+        { id: 'BV201-05', email: 'aarnik.r@balvihar.org', name: 'Aarnik Rai', isPlaceholder: false },
+        { id: 'BV201-06', email: 'anaisha.k@balvihar.org', name: 'Anaisha Kumar', isPlaceholder: false },
+        { id: 'BV201-07', email: 'avani.b@balvihar.org', name: 'Avani Batchu', isPlaceholder: false },
+        { id: 'BV201-08', email: 'shaurya.b@balvihar.org', name: 'Shaurya Baranwal', isPlaceholder: false },
+        { id: 'BV201-09', email: 'anaya.t@balvihar.org', name: 'Anaya Tiwari', isPlaceholder: false },
+      ],
+    };
 
-  const buildInitialRecord = (pastOverrides) => {
+    classLevels.forEach((cls) => {
+      if (cls === 'Class 201') return;
+      const classNum = cls.replace('Class ', '');
+      rosters[cls] = Array.from({ length: 10 }, (_, idx) => {
+        const num = String(idx + 1).padStart(2, '0');
+        const studentId = `BV${classNum}-${num}`;
+        return {
+          id: studentId,
+          email: `${studentId.toLowerCase()}@balvihar.org`,
+          name: `Student ${num} (Unassigned)`,
+          isPlaceholder: true,
+        };
+      });
+    });
+
+    return rosters;
+  })();
+
+  const buildInitialRecord = (pastOverrides = {}) => {
     return {
-      '8/23/2026': true,
-      '9/13/2026': true,
-      '9/27/2026': true,
+      '8/23/2026': false,
+      '9/13/2026': false,
+      '9/27/2026': false,
       '10/4/2026': false,
-      '10/18/2026': true,
+      '10/18/2026': false,
       '10/25/2026': false,
       '11/1/2026': false,
       '11/15/2026': false,
@@ -284,32 +315,115 @@ function Dashboard({ role, username, userId }) {
     };
   };
 
-  // Keyed strictly by Student ID
-  const [attendanceRecords, setAttendanceRecords] = useState({
-    'BV201-01': buildInitialRecord({}),
-    'BV201-02': buildInitialRecord({}),
-    'BV201-03': buildInitialRecord({}),
-    'BV201-04': buildInitialRecord({}),
-    'BV201-05': buildInitialRecord({}),
-    'BV201-06': buildInitialRecord({ '10/18/2026': false }),
-    'BV201-07': buildInitialRecord({ '9/13/2026': false, '9/27/2026': false, '10/18/2026': false }),
-    'BV201-08': buildInitialRecord({}),
-    'BV201-09': buildInitialRecord({}),
-  });
+  const getDefaultAttendanceState = () => {
+    const class201Defaults = {
+      '8/23/2026': true,
+      '9/13/2026': true,
+      '9/27/2026': true,
+      '10/18/2026': true,
+    };
 
-  const handleCheckboxToggle = (studentId, date) => {
-    if (!canEditAttendance) return;
+    const initial = {
+      'BV201-01': buildInitialRecord(class201Defaults),
+      'BV201-02': buildInitialRecord(class201Defaults),
+      'BV201-03': buildInitialRecord(class201Defaults),
+      'BV201-04': buildInitialRecord(class201Defaults),
+      'BV201-05': buildInitialRecord(class201Defaults),
+      'BV201-06': buildInitialRecord({ ...class201Defaults, '10/18/2026': false }),
+      'BV201-07': buildInitialRecord({
+        ...class201Defaults,
+        '9/13/2026': false,
+        '9/27/2026': false,
+        '10/18/2026': false,
+      }),
+      'BV201-08': buildInitialRecord(class201Defaults),
+      'BV201-09': buildInitialRecord(class201Defaults),
+    };
 
-    setAttendanceRecords((prev) => ({
-      ...prev,
-      [studentId]: {
-        ...prev[studentId],
-        [date]: !prev[studentId]?.[date],
-      },
-    }));
+    Object.entries(classRosters).forEach(([cls, students]) => {
+      if (cls === 'Class 201') return;
+      students.forEach((s) => {
+        initial[s.id] = buildInitialRecord();
+      });
+    });
+
+    return initial;
   };
 
-  const class201Dates = [
+  // Load saved attendance from localStorage on initial render
+  const [attendanceRecords, setAttendanceRecords] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        return { ...getDefaultAttendanceState(), ...JSON.parse(saved) };
+      }
+    } catch (err) {
+      console.error('Error reading saved attendance from localStorage:', err);
+    }
+    return getDefaultAttendanceState();
+  });
+
+  // Subscribe to Firebase Realtime Database for live site-wide sync
+  useEffect(() => {
+    if (!rtdb) return;
+    const attendanceRef = ref(rtdb, 'schoolData/attendanceRecords');
+    const unsubscribe = onValue(
+      attendanceRef,
+      (snapshot) => {
+        const cloudData = snapshot.val();
+        if (cloudData) {
+          setAttendanceRecords((prev) => {
+            const merged = { ...prev, ...cloudData };
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+            return merged;
+          });
+        }
+      },
+      (error) => {
+        console.warn('Realtime DB sync unavailable, using local storage:', error.message);
+      }
+    );
+
+    return () => unsubscribe();
+  }, []);
+
+  // Save attendance changes immediately to localStorage + Realtime Database
+  const handleCheckboxToggle = async (studentId, date) => {
+    if (!canEditAttendance) return;
+
+    setSaveStatus('Saving...');
+
+    const updatedRecords = {
+      ...attendanceRecords,
+      [studentId]: {
+        ...attendanceRecords[studentId],
+        [date]: !attendanceRecords[studentId]?.[date],
+      },
+    };
+
+    // 1. Update React state & persist locally across tabs/reloads
+    setAttendanceRecords(updatedRecords);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedRecords));
+    } catch (err) {
+      console.error('Failed to save to localStorage:', err);
+    }
+
+    // 2. Persist to Firebase Realtime Database across the entire website
+    try {
+      if (rtdb) {
+        const attendanceRef = ref(rtdb, 'schoolData/attendanceRecords');
+        await set(attendanceRef, updatedRecords);
+      }
+      setSaveStatus('Saved ✓');
+    } catch (err) {
+      console.warn('Saved locally (Realtime DB write skipped):', err.message);
+      setSaveStatus('Saved locally ✓');
+    }
+  };
+
+  // Shared class agenda dates used across all classes
+  const classAgendaDates = [
     {
       id: 'aug-23',
       label: 'August 23, 2026',
@@ -490,8 +604,10 @@ function Dashboard({ role, username, userId }) {
     setSelectedSubItem(itemLabel);
   };
 
-  const activeDateData = class201Dates.find((d) => d.label === selectedDateTab) || class201Dates[0];
+  const activeDateData = classAgendaDates.find((d) => d.label === selectedDateTab) || classAgendaDates[0];
   const currentMonthData = fullCalendarMonths[calendarMonthIndex];
+  const activeClassSelected = classLevels.includes(selectedSubItem) ? selectedSubItem : 'Class 201';
+  const activeRoster = classRosters[activeClassSelected] || [];
 
   // Helper to build the calendar grid
   const renderCalendarBoxes = () => {
@@ -688,8 +804,10 @@ function Dashboard({ role, username, userId }) {
           <h2 className="tab-header">
             {activeTab === 'Calendar'
               ? 'Balvihar Calendar 2026–2027 (वार्षिक कैलेंडर)'
-              : activeTab === 'Attendance' && selectedSubItem === 'Class 201'
-              ? 'Class 201 Attendance (कक्षा २०१ उपस्थिति)'
+              : activeTab === 'Attendance'
+              ? `${activeClassSelected} Attendance (उपस्थिति ${activeClassSelected.replace('Class ', '')})`
+              : activeTab === 'Class'
+              ? `${activeClassSelected} Agenda (कक्षा ${activeClassSelected.replace('Class ', '')} पाठ्यक्रम)`
               : activeTab === 'Resources' && selectedSubItem === 'Prayers'
               ? 'Balvihar Prayers (बालविहार प्रार्थना पुस्तिका)'
               : activeTab === 'Resources' && selectedSubItem === 'Spelling Bee'
@@ -747,7 +865,6 @@ function Dashboard({ role, username, userId }) {
                         <span className="total-marks-badge">Total Marks (कुल संख्या): 30</span>
                       </div>
 
-                      {/* Marks Distribution Overview Table */}
                       <div className="table-responsive" style={{ marginBottom: '22px' }}>
                         <table className="exam-rubric-table">
                           <thead>
@@ -771,7 +888,6 @@ function Dashboard({ role, username, userId }) {
                         </table>
                       </div>
 
-                      {/* Section 1: Reading */}
                       <div className="exam-section-block reading-sec">
                         <div className="exam-sec-header">
                           <h4>1. पढ़ना (Reading) — Time Limit: 2 Minutes</h4>
@@ -792,7 +908,6 @@ function Dashboard({ role, username, userId }) {
                         </div>
                       </div>
 
-                      {/* Section 2: Listening */}
                       <div className="exam-section-block listening-sec">
                         <div className="exam-sec-header">
                           <h4>2. सुनना (Listening)</h4>
@@ -814,7 +929,6 @@ function Dashboard({ role, username, userId }) {
                         </ul>
                       </div>
 
-                      {/* Section 3: Interpersonal Speaking */}
                       <div className="exam-section-block speaking-sec">
                         <div className="exam-sec-header">
                           <h4>3. बोलना — Interpersonal Speaking</h4>
@@ -834,7 +948,6 @@ function Dashboard({ role, username, userId }) {
                         </ol>
                       </div>
 
-                      {/* Section 4: Presentation */}
                       <div className="exam-section-block presentation-sec">
                         <div className="exam-sec-header">
                           <h4>4. प्रस्तुति (Presentation) — Memorized Materials</h4>
@@ -1132,7 +1245,6 @@ function Dashboard({ role, username, userId }) {
                   </p>
                 </div>
 
-                {/* Sub-document Navigation Tabs */}
                 <div className="doc-tabs-row">
                   <button
                     className={`doc-tab-btn ${spellingBeeDocTab === 'steps' ? 'active' : ''}`}
@@ -1160,7 +1272,6 @@ function Dashboard({ role, username, userId }) {
                   </button>
                 </div>
 
-                {/* Tab 1: Guidelines */}
                 {spellingBeeDocTab === 'steps' && (
                   <div className="doc-content-pane">
                     <h3 className="pane-title">Steps of Spelling Bee &amp; Important Rules</h3>
@@ -1205,7 +1316,6 @@ function Dashboard({ role, username, userId }) {
                   </div>
                 )}
 
-                {/* Tab 2: Vibhakti Rules */}
                 {spellingBeeDocTab === 'vibhakti' && (
                   <div className="doc-content-pane">
                     <h3 className="pane-title">Spelling Bee Vibhakti Rules for Study (विभक्ति विच्छेद नियम)</h3>
@@ -1246,7 +1356,6 @@ function Dashboard({ role, username, userId }) {
                   </div>
                 )}
 
-                {/* Tab 3: Anuswaar */}
                 {spellingBeeDocTab === 'anuswaar' && (
                   <div className="doc-content-pane">
                     <h3 className="pane-title">अनुस्वार एवं संयम नियम (Spelling Bee Niyam for Anuswaar &amp; Sanyam)</h3>
@@ -1277,7 +1386,6 @@ function Dashboard({ role, username, userId }) {
                   </div>
                 )}
 
-                {/* Tab 4: Word Bank */}
                 {spellingBeeDocTab === 'words103' && (
                   <div className="doc-content-pane">
                     <h3 className="pane-title">Class 103 Practice Word Bank (कक्षा १०३ अभ्यास शब्द)</h3>
@@ -1317,13 +1425,13 @@ function Dashboard({ role, username, userId }) {
                   </div>
                 )}
               </div>
-            ) : activeTab === 'Attendance' && selectedSubItem === 'Class 201' ? (
-              /* 4. Attendance Table (Strictly ID-based by default) */
+            ) : activeTab === 'Attendance' ? (
+              /* 4. Attendance Table (Editable ONLY by Admins & Teachers; saves site-wide) */
               <div className="attendance-view-container">
                 <div className="attendance-header-meta">
                   <div>
                     <p className="attendance-subtitle">
-                      Attendance Record for Class 201 (कक्षा २०१ उपस्थिति अभिलेख)
+                      Attendance Record for {activeClassSelected} (उपस्थिति अभिलेख — {activeRoster.length} Students)
                     </p>
                     <small className="privacy-notice-text">
                       🔒 Personal information (names &amp; emails) is hidden behind Student IDs.
@@ -1332,12 +1440,15 @@ function Dashboard({ role, username, userId }) {
 
                   <div className="attendance-controls-group">
                     {canEditAttendance && (
-                      <button
-                        className="privacy-toggle-btn"
-                        onClick={() => setShowStudentInfo(!showStudentInfo)}
-                      >
-                        {showStudentInfo ? '🙈 Hide Personal Info' : '👁️ Reveal Names & Emails (Staff)'}
-                      </button>
+                      <>
+                        <span className="save-status-pill">{saveStatus}</span>
+                        <button
+                          className="privacy-toggle-btn"
+                          onClick={() => setShowStudentInfo(!showStudentInfo)}
+                        >
+                          {showStudentInfo ? '🙈 Hide Personal Info' : '👁️ Reveal Names & Emails (Staff)'}
+                        </button>
+                      </>
                     )}
 
                     <div
@@ -1348,10 +1459,23 @@ function Dashboard({ role, username, userId }) {
                       {canEditAttendance ? (
                         <span>✏️ Edit Access Granted ({resolvedRole})</span>
                       ) : (
-                        <span>🔒 View-Only Mode (Teachers, TAs &amp; Admin only)</span>
+                        <span>🔒 View-Only Mode (Only Teachers &amp; Admin can update)</span>
                       )}
                     </div>
                   </div>
+                </div>
+
+                {/* Quick Class Switcher Pills inside Attendance */}
+                <div className="exam-class-selector">
+                  {classLevels.map((lvl) => (
+                    <button
+                      key={lvl}
+                      className={`exam-class-pill ${activeClassSelected === lvl ? 'active' : ''}`}
+                      onClick={() => setSelectedSubItem(lvl)}
+                    >
+                      {lvl} (कक्षा {lvl.replace('Class ', '')})
+                    </button>
+                  ))}
                 </div>
 
                 <div className="table-responsive">
@@ -1372,13 +1496,19 @@ function Dashboard({ role, username, userId }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {class201Roster.map((student) => (
+                      {activeRoster.map((student) => (
                         <tr key={student.id}>
                           <td className="student-name-cell">
                             <div className="student-id-badge">{student.id}</div>
                             {canEditAttendance && showStudentInfo && (
                               <div className="staff-revealed-details">
-                                <div className="staff-revealed-name">{student.name}</div>
+                                <div
+                                  className={`staff-revealed-name ${
+                                    student.isPlaceholder ? 'placeholder-student-name' : ''
+                                  }`}
+                                >
+                                  {student.name}
+                                </div>
                                 <div className="student-email-sub">{student.email}</div>
                               </div>
                             )}
@@ -1396,7 +1526,7 @@ function Dashboard({ role, username, userId }) {
                                       ? isPresent
                                         ? 'Mark Absent'
                                         : 'Mark Present'
-                                      : 'Locked: View-only'
+                                      : 'Locked: View-only (Admins & Teachers only)'
                                   }
                                 >
                                   <input
@@ -1476,11 +1606,23 @@ function Dashboard({ role, username, userId }) {
                   <div className="calendar-days-grid">{boxes}</div>
                 </div>
               </div>
-            ) : activeTab === 'Class' && selectedSubItem === 'Class 201' ? (
-              /* 6. Class 201 Date Tabs View */
+            ) : activeTab === 'Class' ? (
+              /* 6. Class Agenda Date Tabs View */
               <div className="class-201-container">
+                <div className="exam-class-selector">
+                  {classLevels.map((lvl) => (
+                    <button
+                      key={lvl}
+                      className={`exam-class-pill ${activeClassSelected === lvl ? 'active' : ''}`}
+                      onClick={() => setSelectedSubItem(lvl)}
+                    >
+                      {lvl} (कक्षा {lvl.replace('Class ', '')})
+                    </button>
+                  ))}
+                </div>
+
                 <div className="date-tabs-row">
-                  {class201Dates.map((item) => (
+                  {classAgendaDates.map((item) => (
                     <button
                       key={item.id}
                       className={`date-tab-button ${
@@ -1494,7 +1636,23 @@ function Dashboard({ role, username, userId }) {
                   ))}
                 </div>
 
-                <div className="date-active-panel">{activeDateData.content}</div>
+                <div className="date-active-panel">
+                  {activeClassSelected === 'Class 201' ? (
+                    activeDateData.content
+                  ) : (
+                    <div className="date-content-panel">
+                      <h3 className="hindi-title">
+                        बालविहार कक्षा {activeClassSelected.replace('Class ', '')} — {activeDateData.hindiLabel}
+                      </h3>
+                      <div className="info-box" style={{ marginTop: '14px', marginBottom: 0 }}>
+                        <p>
+                          <strong>{activeClassSelected}</strong> lesson plans, classwork, and homework for{' '}
+                          <strong>{activeDateData.label}</strong> have not been posted yet. Please check back soon or refer to your class WhatsApp group for updates.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             ) : (
               /* 7. Default View */
