@@ -8,6 +8,7 @@ import balviharLogo from '../assets/balvihar-logo.png';
 import vhpaLogo from '../assets/vhpa-logo.png';
 
 const STORAGE_KEY = 'balvihar_attendance_records_v1';
+const AGENDA_STORAGE_KEY = 'balvihar_class_agendas_v1';
 
 function Dashboard({ role, username, userId }) {
   const navigate = useNavigate();
@@ -29,13 +30,31 @@ function Dashboard({ role, username, userId }) {
   // Save status indicator
   const [saveStatus, setSaveStatus] = useState('All changes saved');
 
+  // Planner / Class Agenda Editor states
+  const [customAgendas, setCustomAgendas] = useState(() => {
+    try {
+      const saved = localStorage.getItem(AGENDA_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [isEditingAgenda, setIsEditingAgenda] = useState(false);
+  const [agendaSaveStatus, setAgendaSaveStatus] = useState('');
+  const [agendaDraft, setAgendaDraft] = useState({
+    lessonTitle: '',
+    classwork: '',
+    homework: '',
+    notes: '',
+  });
+
   // Unified directory matching exact login emails to assigned IDs and roles
   const userEmail = (username || '').trim().toLowerCase();
-  const userDirectory = {
+  const baseDirectory = {
     // Admin
     'admin@balvihar.org': { id: 'BV-ADM-01', role: 'Admin' },
 
-    // Teachers
+    // Named Teachers
     'smita@balvihar.org': { id: 'BV-TCH-01', role: 'Teacher' },
     'jayant@balvihar.org': { id: 'BV-TCH-02', role: 'Teacher' },
     'manju@balvihar.org': { id: 'BV-TCH-03', role: 'Teacher' },
@@ -56,6 +75,32 @@ function Dashboard({ role, username, userId }) {
     'anaya.t@balvihar.org': { id: 'BV201-09', role: 'Student' },
   };
 
+  // Auto-generate class teachers (<class>teacher@balvihar.org) and students (bv-<class>-<01..10>@balvihar.org)
+  const userDirectory = (() => {
+    const dir = { ...baseDirectory };
+    const allClasses = ['100', '101', '102', '103', '201', '202', '203', '301', '302'];
+    const otherClasses = ['100', '101', '102', '103', '202', '203', '301', '302'];
+
+    allClasses.forEach((cls) => {
+      dir[`${cls}teacher@balvihar.org`] = {
+        id: `BV-TCH-${cls}`,
+        role: 'Teacher',
+      };
+    });
+
+    otherClasses.forEach((cls) => {
+      for (let i = 1; i <= 10; i++) {
+        const num = String(i).padStart(2, '0');
+        dir[`bv-${cls}-${num}@balvihar.org`] = {
+          id: `BV${cls}-${num}`,
+          role: 'Student',
+        };
+      }
+    });
+
+    return dir;
+  })();
+
   // Also check Firebase currentUser email if page was refreshed
   const activeAuthEmail = (auth.currentUser?.email || userEmail).trim().toLowerCase();
   const matchedUser = userDirectory[activeAuthEmail];
@@ -66,8 +111,9 @@ function Dashboard({ role, username, userId }) {
   const isTA = resolvedRole === 'Teaching Assistant';
   const isAdmin = resolvedRole === 'Admin';
 
-  // ONLY Admins and Teachers can edit attendance
+  // ONLY Admins and Teachers can edit attendance & upload planner content
   const canEditAttendance = isTeacher || isAdmin;
+  const canEditPlanner = isTeacher || isAdmin;
 
   const handleLogout = async () => {
     try {
@@ -276,7 +322,7 @@ function Dashboard({ role, username, userId }) {
         const studentId = `BV${classNum}-${num}`;
         return {
           id: studentId,
-          email: `${studentId.toLowerCase()}@balvihar.org`,
+          email: `bv-${classNum}-${num}@balvihar.org`,
           name: `Student ${num} (Unassigned)`,
           isPlaceholder: true,
         };
@@ -364,11 +410,12 @@ function Dashboard({ role, username, userId }) {
     return getDefaultAttendanceState();
   });
 
-  // Subscribe to Firebase Realtime Database for live site-wide sync
+  // Subscribe to Firebase Realtime Database for live site-wide sync (Attendance + Class Agendas)
   useEffect(() => {
     if (!rtdb) return;
+
     const attendanceRef = ref(rtdb, 'schoolData/attendanceRecords');
-    const unsubscribe = onValue(
+    const unsubAttendance = onValue(
       attendanceRef,
       (snapshot) => {
         const cloudData = snapshot.val();
@@ -381,11 +428,29 @@ function Dashboard({ role, username, userId }) {
         }
       },
       (error) => {
-        console.warn('Realtime DB sync unavailable, using local storage:', error.message);
+        console.warn('Attendance Realtime DB sync unavailable:', error.message);
       }
     );
 
-    return () => unsubscribe();
+    const agendasRef = ref(rtdb, 'schoolData/classAgendas');
+    const unsubAgendas = onValue(
+      agendasRef,
+      (snapshot) => {
+        const cloudAgendas = snapshot.val();
+        if (cloudAgendas) {
+          setCustomAgendas(cloudAgendas);
+          localStorage.setItem(AGENDA_STORAGE_KEY, JSON.stringify(cloudAgendas));
+        }
+      },
+      (error) => {
+        console.warn('Agendas Realtime DB sync unavailable:', error.message);
+      }
+    );
+
+    return () => {
+      unsubAttendance();
+      unsubAgendas();
+    };
   }, []);
 
   // Save attendance changes immediately to localStorage + Realtime Database
@@ -402,7 +467,6 @@ function Dashboard({ role, username, userId }) {
       },
     };
 
-    // 1. Update React state & persist locally across tabs/reloads
     setAttendanceRecords(updatedRecords);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedRecords));
@@ -410,7 +474,6 @@ function Dashboard({ role, username, userId }) {
       console.error('Failed to save to localStorage:', err);
     }
 
-    // 2. Persist to Firebase Realtime Database across the entire website
     try {
       if (rtdb) {
         const attendanceRef = ref(rtdb, 'schoolData/attendanceRecords');
@@ -600,15 +663,126 @@ function Dashboard({ role, username, userId }) {
     },
   ];
 
+  // Prayer cards data structure
+  const prayerEntries = [
+    {
+      badge: '1. आरंभिक ओंकार जाप (Opening Mantra)',
+      title: 'ॐ (Aum)',
+      verse: 'ॐ ॐ ॐ',
+      centered: true,
+      meaning: 'Chant Aum three times calmly before beginning assembly prayers.',
+    },
+    {
+      badge: '2. गणेश वन्दना (Invocation to Ganesha)',
+      title: 'वक्रतुण्ड महाकाय (Vakra Tunda Mahakaya)',
+      verse: 'वक्र तुंड महाकाय, सूर्यकोटि समप्रभ । निर्विघ्नं कुरुमे देव, सर्व कार्येषु सर्वदा ॥',
+      meaning: 'Prayer seeking removal of obstacles and success in all learning endeavors.',
+    },
+    {
+      badge: '3. गुरु प्रार्थना (Prayer to Teacher)',
+      title: 'गुरुर्ब्रह्मा गुरुर्विष्णुः (Gurur Brahma)',
+      verse: 'गुरुर्ब्रह्मा गुरुर्विष्णुः गुरुर्देवो महेश्वरः । गुरुः साक्षात् परब्रह्म तस्मै श्री गुरवे नमः ॥',
+      meaning: 'Salutation to the Guru who guides students from ignorance toward knowledge.',
+    },
+    {
+      badge: '4. सरस्वती प्रार्थना (Prayer to Saraswati)',
+      title: 'सरस्वती नमस्तुभ्यं (Saraswati Namastubhyam)',
+      verse: 'सरस्वती नमस्तुभ्यं वरदे कामरूपिणीं । विद्यारम्भं करिष्यामि सिद्धिर्भवतु मे सदा ॥',
+      meaning: 'Prayer for wisdom, clarity, and success as students begin their lessons.',
+    },
+    {
+      badge: '5. गायत्री मन्त्र (Gayatri Mantra)',
+      title: 'ॐ भूर्भुवः स्वः (Om Bhur Bhuvah Svah)',
+      verse: 'ॐ भूर्भुवः स्वः तत्सवितुर्वरेण्यं । भर्गो देवस्य धीमहि धियो यो नः प्रचोदयात् ॥',
+      meaning: 'Meditation on the divine light to illuminate and guide our intellect.',
+    },
+    {
+      badge: '6. शान्ति पाठ (Peace Prayer)',
+      title: 'ॐ सहनाववतु (Om Sahana Vavatu)',
+      verse: 'ॐ सह नाववतु सह नौ भुनक्तु सह वीर्यं करवावहै । तेजस्वि नावधीतमस्तु मा विद्विषावहै ॥ ॐ शान्तिः शान्तिः शान्तिः ॥',
+      meaning: 'Prayer for harmony, shared energy, and mutual understanding between teacher and student.',
+    },
+    {
+      badge: '7. बालविहार गीत एवं राष्ट्रगान (Balvihar Geet & National Anthems)',
+      title: 'ईश हमें देता है सबकुछ • वन्दे मातरम् • The Star-Spangled Banner • जन गण मन',
+      verse: 'Recited together during Balvihar assembly using the printed Balvihar Prayer Booklet.',
+      meaning: 'Students practice gratitude, service to others, and respect for both the United States and India.',
+    },
+  ];
+
   const handleItemClick = (parentTab, itemLabel) => {
     setActiveTab(parentTab);
     setSelectedSubItem(itemLabel);
+    setIsEditingAgenda(false);
   };
 
   const activeDateData = classAgendaDates.find((d) => d.label === selectedDateTab) || classAgendaDates[0];
   const currentMonthData = fullCalendarMonths[calendarMonthIndex];
   const activeClassSelected = classLevels.includes(selectedSubItem) ? selectedSubItem : 'Class 201';
   const activeRoster = classRosters[activeClassSelected] || [];
+
+  // Custom saved planner entry for the currently selected class & date
+  const classStorageKey = activeClassSelected.replace(/\s+/g, '_');
+  const savedCustomEntry = customAgendas?.[classStorageKey]?.[activeDateData.id];
+
+  const startEditingAgenda = () => {
+    setAgendaDraft({
+      lessonTitle: savedCustomEntry?.lessonTitle || '',
+      classwork: savedCustomEntry?.classwork || '',
+      homework: savedCustomEntry?.homework || '',
+      notes: savedCustomEntry?.notes || '',
+    });
+    setAgendaSaveStatus('');
+    setIsEditingAgenda(true);
+  };
+
+  const handleSaveAgenda = async (e) => {
+    e.preventDefault();
+    if (!canEditPlanner) return;
+
+    setAgendaSaveStatus('Saving...');
+
+    const newEntry = {
+      lessonTitle: agendaDraft.lessonTitle.trim(),
+      classwork: agendaDraft.classwork.trim(),
+      homework: agendaDraft.homework.trim(),
+      notes: agendaDraft.notes.trim(),
+      updatedBy: resolvedId,
+      updatedAt: new Date().toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      }),
+    };
+
+    const updatedAllAgendas = {
+      ...customAgendas,
+      [classStorageKey]: {
+        ...(customAgendas[classStorageKey] || {}),
+        [activeDateData.id]: newEntry,
+      },
+    };
+
+    setCustomAgendas(updatedAllAgendas);
+    try {
+      localStorage.setItem(AGENDA_STORAGE_KEY, JSON.stringify(updatedAllAgendas));
+    } catch (err) {
+      console.error('Failed to save agenda locally:', err);
+    }
+
+    try {
+      if (rtdb) {
+        const entryRef = ref(rtdb, `schoolData/classAgendas/${classStorageKey}/${activeDateData.id}`);
+        await set(entryRef, newEntry);
+      }
+      setAgendaSaveStatus('Published ✓');
+    } catch (err) {
+      console.warn('Saved locally (Realtime DB write skipped):', err.message);
+      setAgendaSaveStatus('Saved locally ✓');
+    }
+
+    setIsEditingAgenda(false);
+  };
 
   // Helper to build the calendar grid
   const renderCalendarBoxes = () => {
@@ -1068,256 +1242,22 @@ function Dashboard({ role, username, userId }) {
                   <div className="vhpa-badge">Accredited by Georgia Accrediting Commission | VHPA</div>
                   <h3 className="prayers-main-title">बालविहार प्रार्थना पुस्तिका (Balvihar Assembly Prayers)</h3>
                   <p className="prayers-subtitle">
-                    Complete compilation of invocations, mantras, Geet, Vande Mataram, and National Anthems as recited at Balvihar Hindi School Atlanta.
+                    Invocations, mantras, and assembly prayers recited at Balvihar Hindi School Atlanta.
                   </p>
                 </div>
 
-                {/* 1. Chant 3 Times AUM */}
-                <div className="prayer-card accent-om">
-                  <div className="prayer-badge">1. आरंभिक ओंकार जाप (Opening Mantra)</div>
-                  <h3 className="prayer-title">ॐ (Aum)</h3>
-                  <div className="prayer-verse centered-verse">
-                    ॐ ॐ ॐ
+                {prayerEntries.map((item, index) => (
+                  <div key={index} className="prayer-card">
+                    <div className="prayer-badge">{item.badge}</div>
+                    <h3 className="prayer-title">{item.title}</h3>
+                    <div className={`prayer-verse ${item.centered ? 'centered-verse' : ''}`}>
+                      {item.verse}
+                    </div>
+                    <div className="prayer-meaning">
+                      <strong>Summary:</strong> {item.meaning}
+                    </div>
                   </div>
-                  <div className="prayer-meaning">
-                    <strong>Instructions:</strong> Please chant ॐ (Aum) 3 times with reverence and calm focus.
-                  </div>
-                </div>
-
-                {/* 2. Ganesh Vandana */}
-                <div className="prayer-card">
-                  <div className="prayer-badge">2. गणेश वन्दना (Prayer to Ganesh)</div>
-                  <h3 className="prayer-title">वक्रतुण्ड महाकाय (Vakra Tunda Mahakaya)</h3>
-                  <div className="prayer-verse">
-                    वक्र तुंड महाकाय, सूर्यकोटि समप्रभ |<br />
-                    निर्विघ्नं कुरुमे देव, सर्व कार्येषु सर्वदा ||
-                  </div>
-                  <div className="prayer-transliteration">
-                    Vakra-tunda mahākāya soorya koti sama prabha;<br />
-                    Nir-vighnam kuru me deva sarva kāryeshu sarvadā.
-                  </div>
-                  <div className="prayer-meaning">
-                    <strong>Meaning:</strong> I pray Lord Ganesha with big-body and curved trunk, whose glory equals that of million suns, let all my undertakings be always successful without any obstacles.
-                  </div>
-                </div>
-
-                {/* 3. Guru Vandana */}
-                <div className="prayer-card">
-                  <div className="prayer-badge">3. गुरु प्रार्थना (Prayer to Teacher)</div>
-                  <h3 className="prayer-title">गुरुर्ब्रह्मा गुरुर्विष्णुः (Gurur Brahma)</h3>
-                  <div className="prayer-verse">
-                    गुरुर ब्रम्हा गुरुर्विष्णुः, गुरुर्देवो महेश्वरः |<br />
-                    गुरुः साक्षात् परब्रम्ह, तस्मै श्री गुरवे नमः ||
-                  </div>
-                  <div className="prayer-transliteration">
-                    Gurur Brahmaa Gurur Vishnu, Gurur Devo Maheshvarah;<br />
-                    Gurur Sakshaat Parabrahma, Tasmai Shri Gurave Namah.
-                  </div>
-                  <div className="prayer-meaning">
-                    <strong>Meaning:</strong> The Guru is Brahma (the creator within Hindu Trinity); the Guru is Vishnu (the preserver); the Guru is Shiva (the final dissolver of the universe); the Guru alone is the Supreme Brahman, The Absolute. To Him, the great Guru, I offer my salutation.
-                  </div>
-                </div>
-
-                {/* 4. Ishwar Prarthana */}
-                <div className="prayer-card">
-                  <div className="prayer-badge">4. ईश्वर प्रार्थना (Prayer to God)</div>
-                  <h3 className="prayer-title">त्वमेव माता च पिता त्वमेव (Twameva Mata)</h3>
-                  <div className="prayer-verse">
-                    त्वमेव माता च पिता त्वमेव, त्वमेव बंधुश्च सखा त्वमेव |<br />
-                    त्वमेव विद्या द्रविणं त्वमेव, त्वमेव सर्व मम देव देव ||
-                  </div>
-                  <div className="prayer-transliteration">
-                    Twameva mātāsh-cha pitā twameva, twmeva bandhush-cha sakhā twameva<br />
-                    twameva vidyā dravinam twameva, twameva sarvam mam deva deva.
-                  </div>
-                  <div className="prayer-meaning">
-                    <strong>Meaning:</strong> You are the father, you are the mother, you are the relative and you are the friend. You are one who gives all the knowledge. For me you are everything, supreme divinity - giver of everything that sustains and illuminates life.
-                  </div>
-                </div>
-
-                {/* 5. Saraswati Prarthana */}
-                <div className="prayer-card">
-                  <div className="prayer-badge">5. सरस्वती प्रार्थना (Prayer to Saraswati)</div>
-                  <h3 className="prayer-title">सरस्वती नमस्तुभ्यं (Saraswati Namastubhyam)</h3>
-                  <div className="prayer-verse">
-                    सरस्वती नमस्तुभ्यं, वरदे कामरूपिणीं ।<br />
-                    विद्या रम्भं करिष्यामि, सिद्धिर्भवतु मे सदा ॥
-                  </div>
-                  <div className="prayer-transliteration">
-                    Saraswati Namastubhayam Varde Kaamroopini,<br />
-                    Vidhyaaarambham Karishyaami Sidhirbhavatu May Sadaa
-                  </div>
-                  <div className="prayer-meaning">
-                    <strong>Meaning:</strong> Oh! Goddess Saraswati, my humble prostrations unto thee, who is the fulfiller of all wishes. I start my studies with thy worship and always pray for success.
-                  </div>
-                </div>
-
-                {/* 6. Gayatri Mantra */}
-                <div className="prayer-card">
-                  <div className="prayer-badge">6. गायत्री मन्त्र (Gayatri Mantra)</div>
-                  <h3 className="prayer-title">ॐ भूर्भुवः स्वः (Om Bhur Bhuvah Svah)</h3>
-                  <div className="prayer-verse">
-                    ॐ भूर्भुवः स्वः तत् सवितुर्वरेण्यं |<br />
-                    भर्गो देवस्य धीमहि धियो यो नः प्रचोदयात् ||
-                  </div>
-                  <div className="prayer-transliteration">
-                    Om bhūr bhuvaḥ svaḥ, tat savitur varenyam |<br />
-                    bhargo devasya dhīmahi dhiyo, yo naḥ prachodayat ||
-                  </div>
-                  <div className="prayer-meaning">
-                    <strong>Meaning:</strong> O God, Thou art the giver of life, the remover of pain and sorrow, the bestower of happiness; O Creator of the Universe, may we receive Thy supreme, sin destroying light; may Thou guide our intellect in the right direction.
-                  </div>
-                </div>
-
-                {/* 7. Shanti Paath */}
-                <div className="prayer-card">
-                  <div className="prayer-badge">7. शान्ति पाठ (Peace Prayer)</div>
-                  <h3 className="prayer-title">ॐ सहनाववतु (Om Sahana Vavatu)</h3>
-                  <div className="prayer-verse">
-                    ॐ सहनाववतु, सह नौ भुनक्तु, सहवीर्यंकरवावहै |<br />
-                    तेजस्विनावधीतमस्तु, मा विद्विषावहै ||<br />
-                    || ॐ शान्तिः शान्तिः शान्तिः ||
-                  </div>
-                  <div className="prayer-transliteration">
-                    Om Saha Naav-Avatu, Saha Nau Bhunaktu, Saha Veeryam Karavaavahai |<br />
-                    Tejasvi Naav-Adheetam-Astu, Maa Vidvishaavahai ||<br />
-                    || Om Shaantih Shaantih Shaantih ||
-                  </div>
-                  <div className="prayer-meaning">
-                    <strong>Meaning:</strong> May the Divine protect us both (teacher and student). May we be nourished together. May we work together with great energy. May our study be brilliant and effective. May there be no animosity or misunderstanding between us. Om Peace, Peace, Peace.
-                  </div>
-                </div>
-
-                {/* Vande Mataram */}
-                <div className="prayer-card">
-                  <div className="prayer-badge">राष्ट्रिय गीत (National Song)</div>
-                  <h3 className="prayer-title">वन्दे मातरम् (Vande Maataram)</h3>
-                  <div className="prayer-verse">
-                    वन्दे मातरम् सुजलां सुफलां मलयजशीतलाम्<br />
-                    सस्य श्यामलां मातरम् |<br />
-                    शुभ्र ज्योत्स्ना पुलकित यामिनीम्<br />
-                    फुल्ल कुसुमित द्रुमदलशोभिनीम्,<br />
-                    सुहासिनीं सुमधुर भाषिणीम्<br />
-                    सुखदां वरदां मातरम् ||
-                  </div>
-                  <div className="prayer-transliteration">
-                    Vande maataraM sujalaaM suphalaaM malayaja shiitalaaM<br />
-                    SasyashyaamalaaM maataram ||<br />
-                    Shubhrajyotsnaa pulakitayaaminiiM<br />
-                    pullakusumita drumadala shobhiniiM<br />
-                    suhaasiniiM sumadhura bhaashhiNiiM<br />
-                    sukhadaaM varadaaM maataraM ||
-                  </div>
-                  <div className="prayer-meaning">
-                    <strong>Translation by Sri Aurobindo:</strong><br />
-                    Mother, I bow to thee! Rich with thy hurrying streams, bright with orchard gleams, Cool with thy winds of delight, Dark fields waving Mother of might, Mother free. Glory of moonlight dreams, Over thy branches and lordly streams, Clad in thy blossoming trees, Mother, giver of ease, Laughing low and sweet! Mother I kiss thy feet, Speaker sweet and low! Mother, to thee I bow.
-                  </div>
-                </div>
-
-                {/* Balvihar Geet */}
-                <div className="prayer-card">
-                  <div className="prayer-badge">बालविहार गीत (Balvihar Song)</div>
-                  <h3 className="prayer-title">ईश हमें देता है सबकुछ (Eesh Hame Deta Hai Sabkuch)</h3>
-                  <div className="prayer-verse">
-                    ईश हमें देता है सबकुछ हम भी तो कुछ देना सीखें<br /><br />
-                    सूरज हमें रोशनी देता हवा नया जीवन देती है,<br />
-                    भूख मिटाने को हम सब की धरती पर होती खेती है<br />
-                    औरों का भी हित हो जिसमे हम ऐसा कुछ करना सीखें ॥१॥<br /><br />
-                    गरमी की तपती दुपहर में, पेड़ सदा देते हैं छाया,<br />
-                    सुमन सुगन्ध सदा देते हैं, हम सबको फूलों की माला<br />
-                    त्यागी तरुओं के जीवन से, हम परहित कुछ करना सीखें ॥२॥<br /><br />
-                    जो अनपढ़ हैं उन्हें पढ़ायें, जो चुप हैं उनको वाणी दें,<br />
-                    पिछड़ गये जो उन्हें बढ़ायें, समरसता का भाव जगा दें<br />
-                    हम मेहनत के दीप जलाकर, नया उजाला करना सीखें ॥३॥<br /><br />
-                    ईश हमें देता है सबकुछ हम भी तो कुछ देना सीखें
-                  </div>
-                  <div className="prayer-transliteration">
-                    iiśa hame detā hai sabakucha hama bhī to kucha denā sīkheN<br />
-                    sūraja hame rośanī detā havā nayā jīvana detī hai<br />
-                    bhūkha miṭāne ko hama saba kī dharatī para hotī khetī hai<br />
-                    auroṁkā bhī hita ho jisame hama aisā kucha karanā sīkhe ||1||<br />
-                    garamī kī tapatī dupahara me peda sadā dete hai chāyā<br />
-                    sumana sugandha sadā dete hai hama sabako phūloṁkī mālā<br />
-                    tyāgī taruoṁke jīvana se hama parahita kucha karanā sīkhe ||2||<br />
-                    jo anapadha hai unhe padhāye jo cupa hai unako vāṇī de<br />
-                    pichada gaye jo unhe badhāye samarasatā kā bhāva jagā de<br />
-                    hama mehanata ke dīpa jalākara nayā ujālā karanā sīkhe ||3||
-                  </div>
-                  <div className="prayer-meaning">
-                    <strong>Meaning:</strong><br />
-                    Ishwar gives us everything; let us also learn to give something.<br />
-                    Sun gives us light, wind gives us new life, to extinguish our hunger, the earth gives us bountiful harvest. Let us learn from them and perform actions that will benefit others.<br />
-                    In the parched heat of the afternoon, the trees always give us shade. The fragrant flowers always give us sweet smelling garlands of flowers. Let us learn from the life of the ever-sacrificing trees, to work towards the welfare of everyone.<br />
-                    Let us teach the UN-lettered, let us give our voice to the silent. Let us encourage those who are left behind to come forward. Let us cultivate the feeling of equality in everyone. Let us light the lamp of hard work, and create a new light of awareness.<br />
-                    Ishwar gives us everything; let us also learn to give to others.
-                  </div>
-                </div>
-
-                {/* American National Anthem */}
-                <div className="prayer-card national-anthem-us">
-                  <div className="prayer-badge">United States National Anthem</div>
-                  <h3 className="prayer-title">The Star-Spangled Banner</h3>
-                  <div className="prayer-verse anthem-english">
-                    O! say can you see by the dawn's early light,<br />
-                    What so proudly we hailed at the twilight's last gleaming?<br />
-                    Whose broad stripes and bright stars through the perilous fight,<br />
-                    O'er the ramparts we watched were so gallantly streaming.<br />
-                    And the rockets' red glare, the bombs bursting in air,<br />
-                    Gave proof through the night that our flag was still there.<br />
-                    O! say does that star-spangled banner yet wave,<br />
-                    O'er the land of the free and the home of the brave?
-                  </div>
-                </div>
-
-                {/* Indian National Anthem */}
-                <div className="prayer-card national-anthem-india">
-                  <div className="prayer-badge">भारतीय राष्ट्रगान (Indian National Anthem)</div>
-                  <h3 className="prayer-title">जन गण मन (Jana Gana Mana)</h3>
-                  <div className="prayer-verse">
-                    जन गण मन अधिनायक जय हे<br />
-                    भारत भाग्य विधाता<br />
-                    पंजाब सिंध गुजरात मराठा<br />
-                    द्राविड़ उत्कल वंग<br />
-                    विंध्य हिमाचल यमुना गंगा<br />
-                    उच्छल जलधि तरंग<br />
-                    तव शुभ नामे जागे<br />
-                    तव शुभ आशिष मागे<br />
-                    गाहे तव जयगाथा<br />
-                    जन गण मंगल दायक जय हे<br />
-                    भारत भाग्य विधाता<br />
-                    जय हे, जय हे, जय हे<br />
-                    जय जय जय जय हे !
-                  </div>
-                  <div className="prayer-transliteration">
-                    Jana gaņa mana adhināyaka jaya he, Bhārata bhāgya vidhātā<br />
-                    Punjāba Sindha Gujarāta Marāṭhā, Drāvida Utkala Vanga<br />
-                    Vindhya Himācala Yamunā Gangā, Ucchala jaladhi taranga<br />
-                    Tava śubha nāme jāge, Tava śubha āśişa māge, Gāhe tava jaya gāthā<br />
-                    Jana gaņa mangala dāyaka jaya he, Bhārata bhāgya vidhātā<br />
-                    Jaya he jaya he jaya he, Jaya jaya jaya jaya he!
-                  </div>
-                </div>
-
-                {/* Closing Prayer */}
-                <div className="prayer-card accent-closing">
-                  <div className="prayer-badge">सत्रांत प्रार्थना (Closing Prayer)</div>
-                  <h3 className="prayer-title">ॐ पूर्णमदः पूर्णमिदम् (Om Poornamadah Poornamidam)</h3>
-                  <div className="prayer-verse">
-                    ॐ पूर्णमदः पूर्णमिदं पूर्णात्पूर्णमुदच्यते ।<br />
-                    पूर्णस्य पूर्णमादाय पूर्णमेवावशिष्यते ॥<br />
-                    ॐ शान्तिः शान्तिः शान्तिः ॥
-                  </div>
-                  <div className="prayer-transliteration">
-                    Om Puurnnam-Adah Puurnnam-Idam Puurnnaat-Puurnnam-Udacyate |<br />
-                    Puurnnasya Puurnnam-Aadaaya Puurnnam-Eva-Avashissyate ||<br />
-                    Om Shaantih Shaantih Shaantih ||
-                  </div>
-                  <div className="prayer-meaning">
-                    <strong>Meaning:</strong><br />
-                    Om, That (Outer World) is Purna (Full with Divine Consciousness); This (Inner World) is also Purna (Full with Divine Consciousness); From Purna is manifested Purna (From the Fullness of Divine Consciousness the World is manifested). Taking Purna from Purna, Purna indeed remains (Because Divine Consciousness is Non-Dual and Infinite).<br />
-                    Om, Peace, Peace, Peace.
-                  </div>
-                </div>
+                ))}
               </div>
             ) : activeTab === 'Resources' && selectedSubItem === 'Spelling Bee' ? (
               /* 4. SPELLING BEE STUDY PORTAL */
@@ -1510,7 +1450,7 @@ function Dashboard({ role, username, userId }) {
                 )}
               </div>
             ) : activeTab === 'Attendance' ? (
-              /* 5. Attendance Table (Editable ONLY by Admins & Teachers; saves site-wide) */
+              /* 5. Attendance Table (Editable ONLY by Admins & Teachers; includes Total Attendance column) */
               <div className="attendance-view-container">
                 <div className="attendance-header-meta">
                   <div>
@@ -1577,55 +1517,72 @@ function Dashboard({ role, username, userId }) {
                             <small className="th-hindi">{d.hindiDate}</small>
                           </th>
                         ))}
+                        <th className="total-col">
+                          <div>Total Attendance</div>
+                          <small className="th-hindi">कुल उपस्थिति</small>
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
-                      {activeRoster.map((student) => (
-                        <tr key={student.id}>
-                          <td className="student-name-cell">
-                            <div className="student-id-badge">{student.id}</div>
-                            {canEditAttendance && showStudentInfo && (
-                              <div className="staff-revealed-details">
-                                <div
-                                  className={`staff-revealed-name ${
-                                    student.isPlaceholder ? 'placeholder-student-name' : ''
-                                  }`}
-                                >
-                                  {student.name}
+                      {activeRoster.map((student) => {
+                        const totalClasses = attendanceDates.length;
+                        const presentCount = attendanceDates.reduce(
+                          (count, d) => count + (attendanceRecords[student.id]?.[d.date] ? 1 : 0),
+                          0
+                        );
+
+                        return (
+                          <tr key={student.id}>
+                            <td className="student-name-cell">
+                              <div className="student-id-badge">{student.id}</div>
+                              {canEditAttendance && showStudentInfo && (
+                                <div className="staff-revealed-details">
+                                  <div
+                                    className={`staff-revealed-name ${
+                                      student.isPlaceholder ? 'placeholder-student-name' : ''
+                                    }`}
+                                  >
+                                    {student.name}
+                                  </div>
+                                  <div className="student-email-sub">{student.email}</div>
                                 </div>
-                                <div className="student-email-sub">{student.email}</div>
-                              </div>
-                            )}
-                          </td>
-                          {attendanceDates.map((d) => {
-                            const isPresent = !!attendanceRecords[student.id]?.[d.date];
-                            return (
-                              <td key={d.date} className="status-cell">
-                                <label
-                                  className={`checkbox-label-container ${
-                                    !canEditAttendance ? 'disabled-cursor' : ''
-                                  }`}
-                                  title={
-                                    canEditAttendance
-                                      ? isPresent
-                                        ? 'Mark Absent'
-                                        : 'Mark Present'
-                                      : 'Locked: View-only (Admins & Teachers only)'
-                                  }
-                                >
-                                  <input
-                                    type="checkbox"
-                                    className="attendance-checkbox"
-                                    checked={isPresent}
-                                    disabled={!canEditAttendance}
-                                    onChange={() => handleCheckboxToggle(student.id, d.date)}
-                                  />
-                                </label>
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      ))}
+                              )}
+                            </td>
+                            {attendanceDates.map((d) => {
+                              const isPresent = !!attendanceRecords[student.id]?.[d.date];
+                              return (
+                                <td key={d.date} className="status-cell">
+                                  <label
+                                    className={`checkbox-label-container ${
+                                      !canEditAttendance ? 'disabled-cursor' : ''
+                                    }`}
+                                    title={
+                                      canEditAttendance
+                                        ? isPresent
+                                          ? 'Mark Absent'
+                                          : 'Mark Present'
+                                        : 'Locked: View-only (Admins & Teachers only)'
+                                    }
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      className="attendance-checkbox"
+                                      checked={isPresent}
+                                      disabled={!canEditAttendance}
+                                      onChange={() => handleCheckboxToggle(student.id, d.date)}
+                                    />
+                                  </label>
+                                </td>
+                              );
+                            })}
+                            <td className="total-attendance-cell">
+                              <span className="total-attendance-badge">
+                                {presentCount} / {totalClasses}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1691,20 +1648,25 @@ function Dashboard({ role, username, userId }) {
                 </div>
               </div>
             ) : activeTab === 'Class' ? (
-              /* 7. Class Agenda Date Tabs View */
+              /* 7. Class Agenda / Planner Date Tabs View (Teachers & Admins can upload/edit content) */
               <div className="class-201-container">
+                {/* Class Switcher Pills */}
                 <div className="exam-class-selector">
                   {classLevels.map((lvl) => (
                     <button
                       key={lvl}
                       className={`exam-class-pill ${activeClassSelected === lvl ? 'active' : ''}`}
-                      onClick={() => setSelectedSubItem(lvl)}
+                      onClick={() => {
+                        setSelectedSubItem(lvl);
+                        setIsEditingAgenda(false);
+                      }}
                     >
                       {lvl} (कक्षा {lvl.replace('Class ', '')})
                     </button>
                   ))}
                 </div>
 
+                {/* Date Tabs */}
                 <div className="date-tabs-row">
                   {classAgendaDates.map((item) => (
                     <button
@@ -1712,7 +1674,10 @@ function Dashboard({ role, username, userId }) {
                       className={`date-tab-button ${
                         selectedDateTab === item.label ? 'active' : ''
                       }`}
-                      onClick={() => setSelectedDateTab(item.label)}
+                      onClick={() => {
+                        setSelectedDateTab(item.label);
+                        setIsEditingAgenda(false);
+                      }}
                     >
                       <span className="date-eng">{item.label}</span>
                       <span className="date-hin">({item.hindiLabel})</span>
@@ -1720,8 +1685,126 @@ function Dashboard({ role, username, userId }) {
                   ))}
                 </div>
 
+                {/* Planner Toolbar for Teachers & Admins */}
+                {canEditPlanner && (
+                  <div className="planner-admin-toolbar">
+                    <span className="planner-role-note">
+                      ✏️ Staff Planner Controls ({resolvedRole})
+                      {agendaSaveStatus && <strong className="agenda-save-badge"> • {agendaSaveStatus}</strong>}
+                    </span>
+                    {!isEditingAgenda && (
+                      <button className="planner-edit-btn" onClick={startEditingAgenda}>
+                        {savedCustomEntry ? '✏️ Edit Uploaded Lesson Plan' : '➕ Upload Lesson Plan / Homework'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Active Panel: Edit Form OR Saved Custom Plan OR Default Class Content */}
                 <div className="date-active-panel">
-                  {activeClassSelected === 'Class 201' ? (
+                  {isEditingAgenda && canEditPlanner ? (
+                    <form onSubmit={handleSaveAgenda} className="agenda-editor-form">
+                      <h3 className="hindi-title">
+                        Upload / Edit Planner — {activeClassSelected} ({activeDateData.label})
+                      </h3>
+
+                      <div className="agenda-form-group">
+                        <label>Lesson Title / Topic (पाठ का नाम)</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. पाठ ४ “हमारा परिवार” (Lesson 4: Our Family)"
+                          value={agendaDraft.lessonTitle}
+                          onChange={(e) =>
+                            setAgendaDraft({ ...agendaDraft, lessonTitle: e.target.value })
+                          }
+                          required
+                        />
+                      </div>
+
+                      <div className="agenda-form-group">
+                        <label>Class Work (कक्षा कार्य)</label>
+                        <textarea
+                          rows="3"
+                          placeholder="Enter classwork activities, workbook pages, or instructions..."
+                          value={agendaDraft.classwork}
+                          onChange={(e) =>
+                            setAgendaDraft({ ...agendaDraft, classwork: e.target.value })
+                          }
+                        />
+                      </div>
+
+                      <div className="agenda-form-group">
+                        <label>Homework &amp; Due Date (गृहकार्य)</label>
+                        <textarea
+                          rows="3"
+                          placeholder="Enter homework assignments, reading logs, and due dates..."
+                          value={agendaDraft.homework}
+                          onChange={(e) =>
+                            setAgendaDraft({ ...agendaDraft, homework: e.target.value })
+                          }
+                        />
+                      </div>
+
+                      <div className="agenda-form-group">
+                        <label>Additional Notes / Links (अतिरिक्त सूचना)</label>
+                        <textarea
+                          rows="2"
+                          placeholder="Optional reminders, Quizlet links, or parent notes..."
+                          value={agendaDraft.notes}
+                          onChange={(e) =>
+                            setAgendaDraft({ ...agendaDraft, notes: e.target.value })
+                          }
+                        />
+                      </div>
+
+                      <div className="agenda-form-actions">
+                        <button type="submit" className="planner-save-btn">
+                          💾 Save &amp; Publish to Portal
+                        </button>
+                        <button
+                          type="button"
+                          className="planner-cancel-btn"
+                          onClick={() => setIsEditingAgenda(false)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  ) : savedCustomEntry ? (
+                    <div className="date-content-panel">
+                      <h3 className="hindi-title">
+                        बालविहार कक्षा {activeClassSelected.replace('Class ', '')} — {activeDateData.hindiLabel}
+                      </h3>
+                      {savedCustomEntry.lessonTitle && (
+                        <p className="lesson-badge">{savedCustomEntry.lessonTitle}</p>
+                      )}
+
+                      {savedCustomEntry.classwork && (
+                        <div className="work-block classwork-block">
+                          <h4>Class Work (कक्षा कार्य)</h4>
+                          <p className="multiline-plan-text">{savedCustomEntry.classwork}</p>
+                        </div>
+                      )}
+
+                      {savedCustomEntry.homework && (
+                        <div className="work-block homework-block">
+                          <h4>Homework (गृहकार्य)</h4>
+                          <p className="multiline-plan-text">{savedCustomEntry.homework}</p>
+                        </div>
+                      )}
+
+                      {savedCustomEntry.notes && (
+                        <div className="warning-note">
+                          📌 <strong>Notes:</strong>{' '}
+                          <span className="multiline-plan-text">{savedCustomEntry.notes}</span>
+                        </div>
+                      )}
+
+                      <div className="plan-updated-meta">
+                        Last updated by {savedCustomEntry.updatedBy} on {savedCustomEntry.updatedAt}
+                      </div>
+                    </div>
+                  ) : activeClassSelected === 'Class 201' ? (
                     activeDateData.content
                   ) : (
                     <div className="date-content-panel">
@@ -1731,7 +1814,10 @@ function Dashboard({ role, username, userId }) {
                       <div className="info-box" style={{ marginTop: '14px', marginBottom: 0 }}>
                         <p>
                           <strong>{activeClassSelected}</strong> lesson plans, classwork, and homework for{' '}
-                          <strong>{activeDateData.label}</strong> have not been posted yet. Please check back soon or refer to your class WhatsApp group for updates.
+                          <strong>{activeDateData.label}</strong> have not been posted yet.
+                          {canEditPlanner
+                            ? ' Click "Upload Lesson Plan / Homework" above to add content for this date.'
+                            : ' Please check back soon or refer to your class WhatsApp group for updates.'}
                         </p>
                       </div>
                     </div>

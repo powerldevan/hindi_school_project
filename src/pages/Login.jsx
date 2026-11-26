@@ -15,12 +15,12 @@ function Login({ setUserData }) {
 
   const navigate = useNavigate();
 
-  // Unified directory matching exact login emails to assigned IDs and roles
-  const userDirectory = {
+  // Base directory for Staff and Class 201
+  const baseDirectory = {
     // Admin
     'admin@balvihar.org': { id: 'BV-ADM-01', role: 'Admin' },
 
-    // Teachers
+    // Named Teachers
     'smita@balvihar.org': { id: 'BV-TCH-01', role: 'Teacher' },
     'jayant@balvihar.org': { id: 'BV-TCH-02', role: 'Teacher' },
     'manju@balvihar.org': { id: 'BV-TCH-03', role: 'Teacher' },
@@ -29,7 +29,7 @@ function Login({ setUserData }) {
     'volunteer@balvihar.org': { id: 'BV-TA-01', role: 'Teaching Assistant' },
     'ta@balvihar.org': { id: 'BV-TA-02', role: 'Teaching Assistant' },
 
-    // Class 201 Students (exact login emails)
+    // Class 201 Students
     'ashpal.s@balvihar.org': { id: 'BV201-01', role: 'Student' },
     'krishna.s@balvihar.org': { id: 'BV201-02', role: 'Student' },
     'vani.g@balvihar.org': { id: 'BV201-03', role: 'Student' },
@@ -41,6 +41,32 @@ function Login({ setUserData }) {
     'anaya.t@balvihar.org': { id: 'BV201-09', role: 'Student' },
   };
 
+  // Auto-generate class teachers (<class>teacher@balvihar.org) and students (bv-<class>-<01..10>@balvihar.org)
+  const userDirectory = (() => {
+    const dir = { ...baseDirectory };
+    const allClasses = ['100', '101', '102', '103', '201', '202', '203', '301', '302'];
+    const otherClasses = ['100', '101', '102', '103', '202', '203', '301', '302'];
+
+    allClasses.forEach((cls) => {
+      dir[`${cls}teacher@balvihar.org`] = {
+        id: `BV-TCH-${cls}`,
+        role: 'Teacher',
+      };
+    });
+
+    otherClasses.forEach((cls) => {
+      for (let i = 1; i <= 10; i++) {
+        const num = String(i).padStart(2, '0');
+        dir[`bv-${cls}-${num}@balvihar.org`] = {
+          id: `BV${cls}-${num}`,
+          role: 'Student',
+        };
+      }
+    });
+
+    return dir;
+  })();
+
   const getUserProfile = (email) => {
     const cleanEmail = email.trim().toLowerCase();
 
@@ -48,7 +74,24 @@ function Login({ setUserData }) {
       return userDirectory[cleanEmail];
     }
 
-    // Fallback assignment if a new email is added in Firebase Auth
+    // Pattern match for XXXteacher@balvihar.org
+    const classTeacherMatch = cleanEmail.match(/^(\d{3})teacher@balvihar\.org$/);
+    if (classTeacherMatch) {
+      return {
+        id: `BV-TCH-${classTeacherMatch[1]}`,
+        role: 'Teacher',
+      };
+    }
+
+    // Pattern match for bv-XXX-XX@balvihar.org
+    const studentMatch = cleanEmail.match(/^bv-(\d{3})-(\d{2})@balvihar\.org$/);
+    if (studentMatch) {
+      return {
+        id: `BV${studentMatch[1]}-${studentMatch[2]}`,
+        role: 'Student',
+      };
+    }
+
     if (cleanEmail.startsWith('admin')) {
       return { id: 'BV-ADM-99', role: 'Admin' };
     } else if (cleanEmail.startsWith('teacher') || cleanEmail.startsWith('instructor')) {
@@ -142,7 +185,7 @@ function Login({ setUserData }) {
               <input
                 id="username"
                 type="text"
-                placeholder="Enter your email"
+                placeholder="Enter your email (e.g. 100teacher@balvihar.org)"
                 value={username}
                 onChange={(e) => {
                   setUsername(e.target.value);
