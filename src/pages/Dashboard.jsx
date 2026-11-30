@@ -24,7 +24,7 @@ function Dashboard({ role, username, userId }) {
   const [sampleExamClass, setSampleExamClass] = useState('Class 201');
   const [sampleExamPart, setSampleExamPart] = useState('oral');
 
-  // Privacy toggle (Teachers/Admins can reveal names/emails if needed; hidden by default)
+  // Privacy toggle (Teachers/TAs/Admins can reveal names/emails if needed; hidden by default)
   const [showStudentInfo, setShowStudentInfo] = useState(false);
 
   // Save status indicator
@@ -59,9 +59,9 @@ function Dashboard({ role, username, userId }) {
     'jayant@balvihar.org': { id: 'BV-TCH-02', role: 'Teacher' },
     'manju@balvihar.org': { id: 'BV-TCH-03', role: 'Teacher' },
 
-    // Teaching Assistants / Volunteers
-    'volunteer@balvihar.org': { id: 'BV-TA-01', role: 'Teaching Assistant' },
-    'ta@balvihar.org': { id: 'BV-TA-02', role: 'Teaching Assistant' },
+    // General Teacher Assistants / Volunteers
+    'volunteer@balvihar.org': { id: 'BV-TA-01', role: 'Teacher Assistant' },
+    'ta@balvihar.org': { id: 'BV-TA-02', role: 'Teacher Assistant' },
 
     // Class 201 Students (exact login emails)
     'ashpal.s@balvihar.org': { id: 'BV201-01', role: 'Student' },
@@ -75,7 +75,7 @@ function Dashboard({ role, username, userId }) {
     'anaya.t@balvihar.org': { id: 'BV201-09', role: 'Student' },
   };
 
-  // Auto-generate class teachers (<class>teacher@balvihar.org) and students (bv-<class>-<01..10>@balvihar.org)
+  // Auto-generate class teachers, teacher assistants (<class>volunteer@balvihar.org), and students
   const userDirectory = (() => {
     const dir = { ...baseDirectory };
     const allClasses = ['100', '101', '102', '103', '201', '202', '203', '301', '302'];
@@ -85,6 +85,10 @@ function Dashboard({ role, username, userId }) {
       dir[`${cls}teacher@balvihar.org`] = {
         id: `BV-TCH-${cls}`,
         role: 'Teacher',
+      };
+      dir[`${cls}volunteer@balvihar.org`] = {
+        id: `BV-TA-${cls}`,
+        role: 'Teacher Assistant',
       };
     });
 
@@ -108,12 +112,12 @@ function Dashboard({ role, username, userId }) {
   const resolvedId = userId || matchedUser?.id || 'BV-USR-01';
 
   const isTeacher = resolvedRole === 'Teacher';
-  const isTA = resolvedRole === 'Teaching Assistant';
+  const isTA = resolvedRole === 'Teacher Assistant' || resolvedRole === 'Teaching Assistant';
   const isAdmin = resolvedRole === 'Admin';
 
-  // ONLY Admins and Teachers can edit attendance & upload planner content
-  const canEditAttendance = isTeacher || isAdmin;
-  const canEditPlanner = isTeacher || isAdmin;
+  // Admins, Teachers, and Teacher Assistants have identical edit permissions
+  const canEditAttendance = isTeacher || isTA || isAdmin;
+  const canEditPlanner = isTeacher || isTA || isAdmin;
 
   const handleLogout = async () => {
     try {
@@ -848,7 +852,7 @@ function Dashboard({ role, username, userId }) {
                 {isTeacher
                   ? 'Teacher (शिक्षक)'
                   : isTA
-                  ? 'Teaching Assistant (सहायक शिक्षक)'
+                  ? 'Teacher Assistant (सहायक शिक्षक)'
                   : isAdmin
                   ? 'Admin (व्यवस्थापक)'
                   : `${resolvedRole} (छात्र)`}
@@ -1450,7 +1454,7 @@ function Dashboard({ role, username, userId }) {
                 )}
               </div>
             ) : activeTab === 'Attendance' ? (
-              /* 5. Attendance Table (Editable ONLY by Admins & Teachers; includes Total Attendance column) */
+              /* 5. Attendance Table (Editable by Admins, Teachers & Teacher Assistants) */
               <div className="attendance-view-container">
                 <div className="attendance-header-meta">
                   <div>
@@ -1483,7 +1487,7 @@ function Dashboard({ role, username, userId }) {
                       {canEditAttendance ? (
                         <span>✏️ Edit Access Granted ({resolvedRole})</span>
                       ) : (
-                        <span>🔒 View-Only Mode (Only Teachers &amp; Admin can update)</span>
+                        <span>🔒 View-Only Mode (Staff Only)</span>
                       )}
                     </div>
                   </div>
@@ -1561,7 +1565,7 @@ function Dashboard({ role, username, userId }) {
                                         ? isPresent
                                           ? 'Mark Absent'
                                           : 'Mark Present'
-                                        : 'Locked: View-only (Admins & Teachers only)'
+                                        : 'Locked: View-only'
                                     }
                                   >
                                     <input
@@ -1648,7 +1652,7 @@ function Dashboard({ role, username, userId }) {
                 </div>
               </div>
             ) : activeTab === 'Class' ? (
-              /* 7. Class Agenda / Planner Date Tabs View (Teachers & Admins can upload/edit content) */
+              /* 7. Class Agenda / Planner Date Tabs View (Admins, Teachers & Teacher Assistants can upload/edit) */
               <div className="class-201-container">
                 {/* Class Switcher Pills */}
                 <div className="exam-class-selector">
@@ -1685,7 +1689,7 @@ function Dashboard({ role, username, userId }) {
                   ))}
                 </div>
 
-                {/* Planner Toolbar for Teachers & Admins */}
+                {/* Planner Toolbar for Admins, Teachers & Teacher Assistants */}
                 {canEditPlanner && (
                   <div className="planner-admin-toolbar">
                     <span className="planner-role-note">

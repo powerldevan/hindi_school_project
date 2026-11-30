@@ -25,9 +25,9 @@ function Login({ setUserData }) {
     'jayant@balvihar.org': { id: 'BV-TCH-02', role: 'Teacher' },
     'manju@balvihar.org': { id: 'BV-TCH-03', role: 'Teacher' },
 
-    // Teaching Assistants / Volunteers
-    'volunteer@balvihar.org': { id: 'BV-TA-01', role: 'Teaching Assistant' },
-    'ta@balvihar.org': { id: 'BV-TA-02', role: 'Teaching Assistant' },
+    // General Teacher Assistants / Volunteers
+    'volunteer@balvihar.org': { id: 'BV-TA-01', role: 'Teacher Assistant' },
+    'ta@balvihar.org': { id: 'BV-TA-02', role: 'Teacher Assistant' },
 
     // Class 201 Students
     'ashpal.s@balvihar.org': { id: 'BV201-01', role: 'Student' },
@@ -41,7 +41,7 @@ function Login({ setUserData }) {
     'anaya.t@balvihar.org': { id: 'BV201-09', role: 'Student' },
   };
 
-  // Auto-generate class teachers (<class>teacher@balvihar.org) and students (bv-<class>-<01..10>@balvihar.org)
+  // Auto-generate class teachers, teacher assistants (<class>volunteer@balvihar.org), and students
   const userDirectory = (() => {
     const dir = { ...baseDirectory };
     const allClasses = ['100', '101', '102', '103', '201', '202', '203', '301', '302'];
@@ -51,6 +51,10 @@ function Login({ setUserData }) {
       dir[`${cls}teacher@balvihar.org`] = {
         id: `BV-TCH-${cls}`,
         role: 'Teacher',
+      };
+      dir[`${cls}volunteer@balvihar.org`] = {
+        id: `BV-TA-${cls}`,
+        role: 'Teacher Assistant',
       };
     });
 
@@ -83,6 +87,15 @@ function Login({ setUserData }) {
       };
     }
 
+    // Pattern match for XXXvolunteer@balvihar.org
+    const classTAMatch = cleanEmail.match(/^(\d{3})volunteer@balvihar\.org$/);
+    if (classTAMatch) {
+      return {
+        id: `BV-TA-${classTAMatch[1]}`,
+        role: 'Teacher Assistant',
+      };
+    }
+
     // Pattern match for bv-XXX-XX@balvihar.org
     const studentMatch = cleanEmail.match(/^bv-(\d{3})-(\d{2})@balvihar\.org$/);
     if (studentMatch) {
@@ -97,7 +110,7 @@ function Login({ setUserData }) {
     } else if (cleanEmail.startsWith('teacher') || cleanEmail.startsWith('instructor')) {
       return { id: 'BV-TCH-99', role: 'Teacher' };
     } else if (cleanEmail.startsWith('ta') || cleanEmail.startsWith('volunteer')) {
-      return { id: 'BV-TA-99', role: 'Teaching Assistant' };
+      return { id: 'BV-TA-99', role: 'Teacher Assistant' };
     } else if (cleanEmail.startsWith('parent')) {
       return { id: 'BV-PAR-01', role: 'Parent' };
     }
@@ -185,7 +198,7 @@ function Login({ setUserData }) {
               <input
                 id="username"
                 type="text"
-                placeholder="Enter your email (e.g. 100teacher@balvihar.org)"
+                placeholder="Enter your email"
                 value={username}
                 onChange={(e) => {
                   setUsername(e.target.value);
