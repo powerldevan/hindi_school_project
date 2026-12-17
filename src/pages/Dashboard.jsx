@@ -994,18 +994,48 @@ function Dashboard({ role, username, userId }) {
               : activeTab === 'Resources' && selectedSubItem === 'Sample Exam'
               ? 'Sample Exams & Model Papers (नमूना परीक्षा)'
               : activeTab === 'Resources' && selectedSubItem === 'Study Links'
-              ? 'Helpful Study Links & Quizlet Flashcards (अध्ययन लिंक एवं शब्दावली)'
+              ? 'Helpful Study Links & Practice Games (अध्ययन लिंक एवं शब्दावली)'
               : selectedSubItem || activeTab}
           </h2>
 
           <div className="tab-inner-content">
-            {/* 1. STUDY LINKS & QUIZLET SECTION */}
+            {/* 1. STUDY LINKS, QUIZLET & BLOOKET SECTION */}
             {activeTab === 'Resources' && selectedSubItem === 'Study Links' ? (
               <div className="study-links-container">
                 <div className="study-links-intro">
                   <p>
-                    Explore external Hindi learning websites, stories, literature archives, and interactive Quizlet flashcard sets for vocabulary practice.
+                    Explore external Hindi learning websites, stories, literature archives, Quizlet flashcard sets, and Blooket practice games.
                   </p>
+                </div>
+
+                {/* Class 103 Spelling Bee Practice Links */}
+                <div className="links-category-section">
+                  <h3 className="links-category-title">🐝 Class 103 Spelling Bee Practice (कक्षा १०३ वर्तनी प्रतियोगिता अभ्यास)</h3>
+                  <div className="links-cards-grid">
+                    <a
+                      href="https://quizlet.com/1249184253/103-balvihar-spelling-bee-list-flash-cards/?i=2sru16&x=1jqt"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="resource-link-card quizlet-card"
+                    >
+                      <div className="link-card-badge badge-quizlet">Quizlet Set • Class 103</div>
+                      <h4>103 Balvihar Spelling Bee List</h4>
+                      <p>Study all Class 103 Spelling Bee Hindi words and English meanings with flashcards and matching.</p>
+                      <span className="link-action-text">Open in Quizlet ↗</span>
+                    </a>
+
+                    <a
+                      href="https://dashboard.blooket.com/set/6b2440117be369295858bb40"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="resource-link-card quizlet-card"
+                    >
+                      <div className="link-card-badge badge-quizlet">Blooket Game • Class 103</div>
+                      <h4>103 Spelling Bee Blooket</h4>
+                      <p>Play fun interactive review games using the complete Class 103 Balvihar Spelling Bee word list.</p>
+                      <span className="link-action-text">Open in Blooket ↗</span>
+                    </a>
+                  </div>
                 </div>
 
                 {/* General Hindi Learning Websites */}
@@ -1038,7 +1068,7 @@ function Dashboard({ role, username, userId }) {
                   </div>
                 </div>
 
-                {/* Quizlet Flashcard Links */}
+                {/* Class 201 Quizlet Flashcard Links */}
                 <div className="links-category-section">
                   <h3 className="links-category-title">🃏 Class 201 Quizlet Vocabulary Flashcards (कक्षा २०१ शब्दावली)</h3>
                   <div className="links-cards-grid">
@@ -1417,6 +1447,34 @@ function Dashboard({ role, username, userId }) {
                 {spellingBeeDocTab === 'words103' && (
                   <div className="doc-content-pane">
                     <h3 className="pane-title">Class 103 Practice Word Bank (कक्षा १०३ अभ्यास शब्द)</h3>
+
+                    {/* Quick Practice Links for Class 103 Spelling Bee */}
+                    <div className="links-cards-grid">
+                      <a
+                        href="https://quizlet.com/1249184253/103-balvihar-spelling-bee-list-flash-cards/?i=2sru16&x=1jqt"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="resource-link-card quizlet-card"
+                      >
+                        <div className="link-card-badge badge-quizlet">Quizlet Flashcards</div>
+                        <h4>103 Balvihar Spelling Bee List</h4>
+                        <p>Practice these words with interactive flashcards, spelling, and matching games.</p>
+                        <span className="link-action-text">Open Quizlet ↗</span>
+                      </a>
+
+                      <a
+                        href="https://dashboard.blooket.com/set/6b2440117be369295858bb40"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="resource-link-card quizlet-card"
+                      >
+                        <div className="link-card-badge badge-quizlet">Blooket Game</div>
+                        <h4>103 Spelling Bee Blooket</h4>
+                        <p>Review the Class 103 Spelling Bee vocabulary with fun game modes on Blooket.</p>
+                        <span className="link-action-text">Open Blooket ↗</span>
+                      </a>
+                    </div>
+
                     <div className="word-bank-cloud">
                       {[
                         'आप (formal You)', 'हम (we)', 'यह (this)', 'वह (that)', 'सब (all)', 'कब (when)', 'कल (tomorrow/yesterday)',
