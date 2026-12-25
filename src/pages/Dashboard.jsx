@@ -136,11 +136,22 @@ function Dashboard({ role, username, userId }) {
 
     Object.entries(classCountsByCode).forEach(([cls, count]) => {
       const clsKey = cls.toLowerCase();
+      // Existing format
       dir[`${clsKey}teacher@balvihar.org`] = {
         id: `BV-TCH-${cls.toUpperCase()}`,
         role: 'Teacher',
       };
       dir[`${clsKey}volunteer@balvihar.org`] = {
+        id: `BV-TA-${cls.toUpperCase()}`,
+        role: 'Teacher Assistant',
+      };
+
+      // New hyphenated format (teacher-100@balvihar.org, volunteer-100@balvihar.org, etc.)
+      dir[`teacher-${clsKey}@balvihar.org`] = {
+        id: `BV-TCH-${cls.toUpperCase()}`,
+        role: 'Teacher',
+      };
+      dir[`volunteer-${clsKey}@balvihar.org`] = {
         id: `BV-TA-${cls.toUpperCase()}`,
         role: 'Teacher Assistant',
       };

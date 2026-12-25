@@ -67,11 +67,22 @@ function Login({ setUserData }) {
 
     Object.entries(classCounts).forEach(([cls, count]) => {
       const clsKey = cls.toLowerCase();
+      // Existing format
       dir[`${clsKey}teacher@balvihar.org`] = {
         id: `BV-TCH-${cls.toUpperCase()}`,
         role: 'Teacher',
       };
       dir[`${clsKey}volunteer@balvihar.org`] = {
+        id: `BV-TA-${cls.toUpperCase()}`,
+        role: 'Teacher Assistant',
+      };
+
+      // New hyphenated format (teacher-100@balvihar.org, volunteer-100@balvihar.org, etc.)
+      dir[`teacher-${clsKey}@balvihar.org`] = {
+        id: `BV-TCH-${cls.toUpperCase()}`,
+        role: 'Teacher',
+      };
+      dir[`volunteer-${clsKey}@balvihar.org`] = {
         id: `BV-TA-${cls.toUpperCase()}`,
         role: 'Teacher Assistant',
       };
@@ -118,6 +129,26 @@ function Login({ setUserData }) {
     const classTAMatch = cleanEmail.match(/^([a-z0-9]+)volunteer@balvihar\.org$/);
     if (classTAMatch) {
       const cls = classTAMatch[1].toUpperCase();
+      return {
+        id: `BV-TA-${cls === '201' ? '201B' : cls}`,
+        role: 'Teacher Assistant',
+      };
+    }
+
+    // Pattern match for teacher-<class>@balvihar.org
+    const hyphenTeacherMatch = cleanEmail.match(/^teacher-([a-z0-9]+)@balvihar\.org$/);
+    if (hyphenTeacherMatch) {
+      const cls = hyphenTeacherMatch[1].toUpperCase();
+      return {
+        id: `BV-TCH-${cls === '201' ? '201B' : cls}`,
+        role: 'Teacher',
+      };
+    }
+
+    // Pattern match for volunteer-<class>@balvihar.org
+    const hyphenTAMatch = cleanEmail.match(/^volunteer-([a-z0-9]+)@balvihar\.org$/);
+    if (hyphenTAMatch) {
+      const cls = hyphenTAMatch[1].toUpperCase();
       return {
         id: `BV-TA-${cls === '201' ? '201B' : cls}`,
         role: 'Teacher Assistant',
