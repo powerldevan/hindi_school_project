@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { signOut } from 'firebase/auth';
+import { signOut, onAuthStateChanged } from 'firebase/auth';
 import { ref, set, onValue } from 'firebase/database';
 import { auth, rtdb } from '../firebase';
 import './Dashboard.css';
@@ -10,8 +10,28 @@ import vhpaLogo from '../assets/vhpa-logo.png';
 const STORAGE_KEY = 'balvihar_attendance_records_v1';
 const AGENDA_STORAGE_KEY = 'balvihar_class_agendas_v1';
 
+// Helper: automatically map any legacy BV201-01..09 attendance records into BV201B-01..09
+const mapLegacy201To201B = (records) => {
+  const mapped = { ...records };
+  for (let i = 1; i <= 9; i++) {
+    const num = String(i).padStart(2, '0');
+    const legacyKey = `BV201-${num}`;
+    const newKey = `BV201B-${num}`;
+    if (mapped[legacyKey]) {
+      mapped[newKey] = {
+        ...(mapped[newKey] || {}),
+        ...mapped[legacyKey],
+      };
+    }
+  }
+  return mapped;
+};
+
 function Dashboard({ role, username, userId }) {
   const navigate = useNavigate();
+  const [authChecking, setAuthChecking] = useState(true);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+
   const [activeTab, setActiveTab] = useState('Home');
   const [selectedSubItem, setSelectedSubItem] = useState('');
   const [selectedDateTab, setSelectedDateTab] = useState('August 23, 2026');
@@ -21,10 +41,10 @@ function Dashboard({ role, username, userId }) {
   const [spellingBeeDocTab, setSpellingBeeDocTab] = useState('steps');
 
   // Sample Exam state (Class selector & Oral vs Written tab)
-  const [sampleExamClass, setSampleExamClass] = useState('Class 201');
+  const [sampleExamClass, setSampleExamClass] = useState('Class 201B');
   const [sampleExamPart, setSampleExamPart] = useState('oral');
 
-  // Privacy toggle (Teachers/TAs/Admins can reveal names/emails if needed; hidden by default)
+  // Privacy toggle (Teachers/Admins can reveal names/emails if needed; hidden by default)
   const [showStudentInfo, setShowStudentInfo] = useState(false);
 
   // Save status indicator
@@ -48,6 +68,37 @@ function Dashboard({ role, username, userId }) {
     notes: '',
   });
 
+  // Redirect to login page if not signed in
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (user) {
+        setIsAuthenticated(true);
+      } else {
+        setIsAuthenticated(false);
+        navigate('/', { replace: true });
+      }
+      setAuthChecking(false);
+    });
+
+    return () => unsubscribe();
+  }, [navigate]);
+
+  // Exact confirmed class list and student headcounts (201B updated to 9)
+  const classCountsByCode = {
+    '100': 1,
+    '101': 7,
+    '101A': 5,
+    '102': 6,
+    '103': 9,
+    '201A': 6,
+    '201B': 9,
+    '202': 9,
+    '203': 5,
+    '301': 4,
+    '302': 7,
+    'Gujarati': 1,
+  };
+
   // Unified directory matching exact login emails to assigned IDs and roles
   const userEmail = (username || '').trim().toLowerCase();
   const baseDirectory = {
@@ -63,44 +114,54 @@ function Dashboard({ role, username, userId }) {
     'volunteer@balvihar.org': { id: 'BV-TA-01', role: 'Teacher Assistant' },
     'ta@balvihar.org': { id: 'BV-TA-02', role: 'Teacher Assistant' },
 
-    // Class 201 Students (exact login emails)
-    'ashpal.s@balvihar.org': { id: 'BV201-01', role: 'Student' },
-    'krishna.s@balvihar.org': { id: 'BV201-02', role: 'Student' },
-    'vani.g@balvihar.org': { id: 'BV201-03', role: 'Student' },
-    'prathmesh.a@balvihar.org': { id: 'BV201-04', role: 'Student' },
-    'aarnik.r@balvihar.org': { id: 'BV201-05', role: 'Student' },
-    'anaisha.k@balvihar.org': { id: 'BV201-06', role: 'Student' },
-    'avani.b@balvihar.org': { id: 'BV201-07', role: 'Student' },
-    'shaurya.b@balvihar.org': { id: 'BV201-08', role: 'Student' },
-    'anaya.t@balvihar.org': { id: 'BV201-09', role: 'Student' },
+    // Class 201B Students (exact login emails mapped from legacy Class 201)
+    'ashpal.s@balvihar.org': { id: 'BV201B-01', role: 'Student' },
+    'krishna.s@balvihar.org': { id: 'BV201B-02', role: 'Student' },
+    'vani.g@balvihar.org': { id: 'BV201B-03', role: 'Student' },
+    'prathmesh.a@balvihar.org': { id: 'BV201B-04', role: 'Student' },
+    'aarnik.r@balvihar.org': { id: 'BV201B-05', role: 'Student' },
+    'anaisha.k@balvihar.org': { id: 'BV201B-06', role: 'Student' },
+    'avani.b@balvihar.org': { id: 'BV201B-07', role: 'Student' },
+    'shaurya.b@balvihar.org': { id: 'BV201B-08', role: 'Student' },
+    'anaya.t@balvihar.org': { id: 'BV201B-09', role: 'Student' },
+
+    // Legacy Class 201 staff logins automatically map to 201B
+    '201teacher@balvihar.org': { id: 'BV-TCH-201B', role: 'Teacher' },
+    '201volunteer@balvihar.org': { id: 'BV-TA-201B', role: 'Teacher Assistant' },
   };
 
-  // Auto-generate class teachers, teacher assistants (<class>volunteer@balvihar.org), and students
+  // Auto-generate class teachers, teacher assistants, and students based on exact headcounts
   const userDirectory = (() => {
     const dir = { ...baseDirectory };
-    const allClasses = ['100', '101', '102', '103', '201', '202', '203', '301', '302'];
-    const otherClasses = ['100', '101', '102', '103', '202', '203', '301', '302'];
 
-    allClasses.forEach((cls) => {
-      dir[`${cls}teacher@balvihar.org`] = {
-        id: `BV-TCH-${cls}`,
+    Object.entries(classCountsByCode).forEach(([cls, count]) => {
+      const clsKey = cls.toLowerCase();
+      dir[`${clsKey}teacher@balvihar.org`] = {
+        id: `BV-TCH-${cls.toUpperCase()}`,
         role: 'Teacher',
       };
-      dir[`${cls}volunteer@balvihar.org`] = {
-        id: `BV-TA-${cls}`,
+      dir[`${clsKey}volunteer@balvihar.org`] = {
+        id: `BV-TA-${cls.toUpperCase()}`,
         role: 'Teacher Assistant',
       };
-    });
 
-    otherClasses.forEach((cls) => {
-      for (let i = 1; i <= 10; i++) {
+      for (let i = 1; i <= count; i++) {
         const num = String(i).padStart(2, '0');
-        dir[`bv-${cls}-${num}@balvihar.org`] = {
-          id: `BV${cls}-${num}`,
+        dir[`bv-${clsKey}-${num}@balvihar.org`] = {
+          id: `BV${cls.toUpperCase()}-${num}`,
           role: 'Student',
         };
       }
     });
+
+    // Also map legacy bv-201-01..09@balvihar.org emails to BV201B-01..09
+    for (let i = 1; i <= 9; i++) {
+      const num = String(i).padStart(2, '0');
+      dir[`bv-201-${num}@balvihar.org`] = {
+        id: `BV201B-${num}`,
+        role: 'Student',
+      };
+    }
 
     return dir;
   })();
@@ -108,15 +169,21 @@ function Dashboard({ role, username, userId }) {
   // Also check Firebase currentUser email if page was refreshed
   const activeAuthEmail = (auth.currentUser?.email || userEmail).trim().toLowerCase();
   const matchedUser = userDirectory[activeAuthEmail];
-  const resolvedRole = matchedUser?.role || role || 'Student';
-  const resolvedId = userId || matchedUser?.id || 'BV-USR-01';
+  const resolvedRole = matchedUser?.role || role || 'Guest';
+  const rawResolvedId = userId || matchedUser?.id || 'BV-USR-01';
+  // Automatically convert any legacy BV201- ID into BV201B-
+  const resolvedId = rawResolvedId
+    .replace(/^BV201-/, 'BV201B-')
+    .replace(/^BV-TCH-201$/, 'BV-TCH-201B')
+    .replace(/^BV-TA-201$/, 'BV-TA-201B');
 
   const isTeacher = resolvedRole === 'Teacher';
   const isTA = resolvedRole === 'Teacher Assistant' || resolvedRole === 'Teaching Assistant';
   const isAdmin = resolvedRole === 'Admin';
 
-  // Admins, Teachers, and Teacher Assistants have identical edit permissions
-  const canEditAttendance = isTeacher || isTA || isAdmin;
+  // Only Teachers and Admins can view and edit attendance records
+  const canViewAttendance = isTeacher || isAdmin;
+  const canEditAttendance = isTeacher || isAdmin;
   const canEditPlanner = isTeacher || isTA || isAdmin;
 
   const handleLogout = async () => {
@@ -131,14 +198,32 @@ function Dashboard({ role, username, userId }) {
   const classLevels = [
     'Class 100',
     'Class 101',
+    'Class 101A',
     'Class 102',
     'Class 103',
-    'Class 201',
+    'Class 201A',
+    'Class 201B',
     'Class 202',
     'Class 203',
     'Class 301',
     'Class 302',
+    'Gujarati',
   ];
+
+  const classCounts = {
+    'Class 100': 1,
+    'Class 101': 7,
+    'Class 101A': 5,
+    'Class 102': 6,
+    'Class 103': 9,
+    'Class 201A': 6,
+    'Class 201B': 9,
+    'Class 202': 9,
+    'Class 203': 5,
+    'Class 301': 4,
+    'Class 302': 7,
+    'Gujarati': 1,
+  };
 
   const extracurricularList = [
     { title: 'Festivals', hindi: 'त्योहार' },
@@ -302,31 +387,33 @@ function Dashboard({ role, username, userId }) {
     { date: '5/9/2027', hindiDate: '९ मई २०२७' },
   ];
 
-  // Build rosters for all classes: Class 201 has 9 known students; all other classes have 10 students each
+  // Build rosters with exact confirmed headcounts per class (9 named students in Class 201B)
   const classRosters = (() => {
     const rosters = {
-      'Class 201': [
-        { id: 'BV201-01', email: 'ashpal.s@balvihar.org', name: 'Ashpal Sharma', isPlaceholder: false },
-        { id: 'BV201-02', email: 'krishna.s@balvihar.org', name: 'Krishna Singh', isPlaceholder: false },
-        { id: 'BV201-03', email: 'vani.g@balvihar.org', name: 'Vani Gaur', isPlaceholder: false },
-        { id: 'BV201-04', email: 'prathmesh.a@balvihar.org', name: 'Prathmesh Agrawal', isPlaceholder: false },
-        { id: 'BV201-05', email: 'aarnik.r@balvihar.org', name: 'Aarnik Rai', isPlaceholder: false },
-        { id: 'BV201-06', email: 'anaisha.k@balvihar.org', name: 'Anaisha Kumar', isPlaceholder: false },
-        { id: 'BV201-07', email: 'avani.b@balvihar.org', name: 'Avani Batchu', isPlaceholder: false },
-        { id: 'BV201-08', email: 'shaurya.b@balvihar.org', name: 'Shaurya Baranwal', isPlaceholder: false },
-        { id: 'BV201-09', email: 'anaya.t@balvihar.org', name: 'Anaya Tiwari', isPlaceholder: false },
+      'Class 201B': [
+        { id: 'BV201B-01', email: 'ashpal.s@balvihar.org', name: 'Ashpal Sharma', isPlaceholder: false },
+        { id: 'BV201B-02', email: 'krishna.s@balvihar.org', name: 'Krishna Singh', isPlaceholder: false },
+        { id: 'BV201B-03', email: 'vani.g@balvihar.org', name: 'Vani Gaur', isPlaceholder: false },
+        { id: 'BV201B-04', email: 'prathmesh.a@balvihar.org', name: 'Prathmesh Agrawal', isPlaceholder: false },
+        { id: 'BV201B-05', email: 'aarnik.r@balvihar.org', name: 'Aarnik Rai', isPlaceholder: false },
+        { id: 'BV201B-06', email: 'anaisha.k@balvihar.org', name: 'Anaisha Kumar', isPlaceholder: false },
+        { id: 'BV201B-07', email: 'avani.b@balvihar.org', name: 'Avani Batchu', isPlaceholder: false },
+        { id: 'BV201B-08', email: 'shaurya.b@balvihar.org', name: 'Shaurya Baranwal', isPlaceholder: false },
+        { id: 'BV201B-09', email: 'anaya.t@balvihar.org', name: 'Anaya Tiwari', isPlaceholder: false },
       ],
     };
 
     classLevels.forEach((cls) => {
-      if (cls === 'Class 201') return;
-      const classNum = cls.replace('Class ', '');
-      rosters[cls] = Array.from({ length: 10 }, (_, idx) => {
+      if (cls === 'Class 201B') return;
+      const classKey = cls.replace('Class ', '');
+      const count = classCounts[cls] || 0;
+
+      rosters[cls] = Array.from({ length: count }, (_, idx) => {
         const num = String(idx + 1).padStart(2, '0');
-        const studentId = `BV${classNum}-${num}`;
+        const studentId = `BV${classKey.toUpperCase()}-${num}`;
         return {
           id: studentId,
-          email: `bv-${classNum}-${num}@balvihar.org`,
+          email: `bv-${classKey.toLowerCase()}-${num}@balvihar.org`,
           name: `Student ${num} (Unassigned)`,
           isPlaceholder: true,
         };
@@ -374,39 +461,40 @@ function Dashboard({ role, username, userId }) {
       '10/18/2026': true,
     };
 
-    const initial = {
-      'BV201-01': buildInitialRecord(class201Defaults),
-      'BV201-02': buildInitialRecord(class201Defaults),
-      'BV201-03': buildInitialRecord(class201Defaults),
-      'BV201-04': buildInitialRecord(class201Defaults),
-      'BV201-05': buildInitialRecord(class201Defaults),
-      'BV201-06': buildInitialRecord({ ...class201Defaults, '10/18/2026': false }),
-      'BV201-07': buildInitialRecord({
-        ...class201Defaults,
-        '9/13/2026': false,
-        '9/27/2026': false,
-        '10/18/2026': false,
-      }),
-      'BV201-08': buildInitialRecord(class201Defaults),
-      'BV201-09': buildInitialRecord(class201Defaults),
-    };
+    const initial = {};
 
     Object.entries(classRosters).forEach(([cls, students]) => {
-      if (cls === 'Class 201') return;
+      if (cls === 'Class 201B') return;
       students.forEach((s) => {
         initial[s.id] = buildInitialRecord();
       });
     });
 
+    // Apply existing Class 201 attendance defaults directly to Class 201B
+    initial['BV201B-01'] = buildInitialRecord(class201Defaults);
+    initial['BV201B-02'] = buildInitialRecord(class201Defaults);
+    initial['BV201B-03'] = buildInitialRecord(class201Defaults);
+    initial['BV201B-04'] = buildInitialRecord(class201Defaults);
+    initial['BV201B-05'] = buildInitialRecord(class201Defaults);
+    initial['BV201B-06'] = buildInitialRecord({ ...class201Defaults, '10/18/2026': false });
+    initial['BV201B-07'] = buildInitialRecord({
+      ...class201Defaults,
+      '9/13/2026': false,
+      '9/27/2026': false,
+      '10/18/2026': false,
+    });
+    initial['BV201B-08'] = buildInitialRecord(class201Defaults);
+    initial['BV201B-09'] = buildInitialRecord(class201Defaults);
+
     return initial;
   };
 
-  // Load saved attendance from localStorage on initial render
+  // Load saved attendance from localStorage on initial render (with automatic 201 -> 201B mapping)
   const [attendanceRecords, setAttendanceRecords] = useState(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        return { ...getDefaultAttendanceState(), ...JSON.parse(saved) };
+        return mapLegacy201To201B({ ...getDefaultAttendanceState(), ...JSON.parse(saved) });
       }
     } catch (err) {
       console.error('Error reading saved attendance from localStorage:', err);
@@ -416,25 +504,28 @@ function Dashboard({ role, username, userId }) {
 
   // Subscribe to Firebase Realtime Database for live site-wide sync (Attendance + Class Agendas)
   useEffect(() => {
-    if (!rtdb) return;
+    if (!rtdb || !isAuthenticated) return;
 
-    const attendanceRef = ref(rtdb, 'schoolData/attendanceRecords');
-    const unsubAttendance = onValue(
-      attendanceRef,
-      (snapshot) => {
-        const cloudData = snapshot.val();
-        if (cloudData) {
-          setAttendanceRecords((prev) => {
-            const merged = { ...prev, ...cloudData };
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
-            return merged;
-          });
+    let unsubAttendance = () => {};
+    if (canViewAttendance) {
+      const attendanceRef = ref(rtdb, 'schoolData/attendanceRecords');
+      unsubAttendance = onValue(
+        attendanceRef,
+        (snapshot) => {
+          const cloudData = snapshot.val();
+          if (cloudData) {
+            setAttendanceRecords((prev) => {
+              const merged = mapLegacy201To201B({ ...prev, ...cloudData });
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+              return merged;
+            });
+          }
+        },
+        (error) => {
+          console.warn('Attendance Realtime DB sync unavailable:', error.message);
         }
-      },
-      (error) => {
-        console.warn('Attendance Realtime DB sync unavailable:', error.message);
-      }
-    );
+      );
+    }
 
     const agendasRef = ref(rtdb, 'schoolData/classAgendas');
     const unsubAgendas = onValue(
@@ -455,7 +546,7 @@ function Dashboard({ role, username, userId }) {
       unsubAttendance();
       unsubAgendas();
     };
-  }, []);
+  }, [isAuthenticated, canViewAttendance]);
 
   // Save attendance changes immediately to localStorage + Realtime Database
   const handleCheckboxToggle = async (studentId, date) => {
@@ -490,8 +581,9 @@ function Dashboard({ role, username, userId }) {
     }
   };
 
-  // Shared class agenda dates used across all classes
+  // Shared class agenda dates matching every date on the 2026–2027 calendar
   const classAgendaDates = [
+    { id: 'aug-09', label: 'August 9, 2026', hindiLabel: '९ अगस्त २०२६' },
     {
       id: 'aug-23',
       label: 'August 23, 2026',
@@ -500,7 +592,7 @@ function Dashboard({ role, username, userId }) {
         <div className="date-content-panel">
           <h3 className="hindi-title">बालविहार कक्षा २०१ — २३ अगस्त २०२६</h3>
           <p className="lesson-badge">पाठ २ “मैं संयुक्त शब्द हूँ” और पाठ ३ “भाषा के झरोखे से”</p>
-          
+
           <div className="work-block classwork-block">
             <h4>Class Work (कक्षा कार्य) — Page 20</h4>
             <ul>
@@ -665,52 +757,227 @@ function Dashboard({ role, username, userId }) {
         </div>
       ),
     },
+    { id: 'oct-18', label: 'October 18, 2026', hindiLabel: '१८ अक्टूबर २०२६' },
+    { id: 'oct-25', label: 'October 25, 2026', hindiLabel: '२५ अक्टूबर २०२६' },
+    { id: 'nov-01', label: 'November 1, 2026', hindiLabel: '१ नवंबर २०२६' },
+    { id: 'nov-15', label: 'November 15, 2026', hindiLabel: '१५ नवंबर २०२६' },
+    { id: 'nov-29', label: 'November 29, 2026', hindiLabel: '२९ नवंबर २०२६' },
+    { id: 'dec-06', label: 'December 6, 2026', hindiLabel: '६ दिसंबर २०२६' },
+    { id: 'jan-10', label: 'January 10, 2027', hindiLabel: '१० जनवरी २०२७' },
+    { id: 'jan-17', label: 'January 17, 2027', hindiLabel: '१७ जनवरी २०२७' },
+    { id: 'jan-24', label: 'January 24, 2027', hindiLabel: '२४ जनवरी २०२७' },
+    { id: 'feb-07', label: 'February 7, 2027', hindiLabel: '७ फ़रवरी २०२७' },
+    { id: 'feb-21', label: 'February 21, 2027', hindiLabel: '२१ फ़रवरी २०२७' },
+    { id: 'feb-28', label: 'February 28, 2027', hindiLabel: '२८ फ़रवरी २०२७' },
+    { id: 'mar-07', label: 'March 7, 2027', hindiLabel: '७ मार्च २०२७' },
+    { id: 'mar-14', label: 'March 14, 2027', hindiLabel: '१४ मार्च २०२७' },
+    { id: 'mar-21', label: 'March 21, 2027', hindiLabel: '२१ मार्च २०२७' },
+    { id: 'apr-11', label: 'April 11, 2027', hindiLabel: '११ अप्रैल २०२७' },
+    { id: 'apr-18', label: 'April 18, 2027', hindiLabel: '१८ अप्रैल २०२७' },
+    { id: 'apr-25', label: 'April 25, 2027', hindiLabel: '२५ अप्रैल २०२७' },
+    { id: 'may-02', label: 'May 2, 2027', hindiLabel: '२ मई २०२७' },
+    { id: 'may-09', label: 'May 9, 2027', hindiLabel: '९ मई २०२७' },
   ];
 
-  // Prayer cards data structure
+  // Complete Balvihar Hindi Prayers (from official Balvihar Hindi Prayers.pdf)
   const prayerEntries = [
     {
-      badge: '1. आरंभिक ओंकार जाप (Opening Mantra)',
-      title: 'ॐ (Aum)',
-      verse: 'ॐ ॐ ॐ',
+      badge: '1. आरंभिक ओंकार जाप (Opening Chant)',
+      verse: 'ॐ  ॐ  ॐ',
+      transliteration: 'Please chant 3 times — ॐ (Aum)',
       centered: true,
-      meaning: 'Chant Aum three times calmly before beginning assembly prayers.',
+      meaning: 'Begin assembly prayers by chanting Aum three times calmly.',
     },
     {
-      badge: '2. गणेश वन्दना (Invocation to Ganesha)',
-      title: 'वक्रतुण्ड महाकाय (Vakra Tunda Mahakaya)',
-      verse: 'वक्र तुंड महाकाय, सूर्यकोटि समप्रभ । निर्विघ्नं कुरुमे देव, सर्व कार्येषु सर्वदा ॥',
-      meaning: 'Prayer seeking removal of obstacles and success in all learning endeavors.',
+      badge: '2. गणेश वन्दना (Prayer to Ganesh)',
+      verse: 'वक्र तुंड महाकाय, सूर्यकोटि समप्रभ |\nनिर्विघ्नं कुरुमे देव, सर्व कार्येषु सर्वदा ||',
+      transliteration:
+        'Vakra-tunda mahākāya soorya koti sama prabha;\nNir-vighnam kuru me deva sarva kāryeshu sarvadā.',
+      meaning:
+        'I pray Lord Ganesha with big-body and curved trunk, whose glory equals that of million suns, let all my undertakings be always successful without any obstacles.',
     },
     {
       badge: '3. गुरु प्रार्थना (Prayer to Teacher)',
-      title: 'गुरुर्ब्रह्मा गुरुर्विष्णुः (Gurur Brahma)',
-      verse: 'गुरुर्ब्रह्मा गुरुर्विष्णुः गुरुर्देवो महेश्वरः । गुरुः साक्षात् परब्रह्म तस्मै श्री गुरवे नमः ॥',
-      meaning: 'Salutation to the Guru who guides students from ignorance toward knowledge.',
+      verse: 'गुरुर ब्रम्हा गुरुर्विष्णुः, गुरुर्देवो महेश्वरः ।\nगुरुः साक्षात् परब्रम्ह, तस्मै श्री गुरवे नमः ||',
+      transliteration:
+        'Gurur Brahmaa Gurur Vishnu, Gurur Devo Maheshvarah;\nGurur Sakshaat Parabrahma, Tasmai Shri Gurave Namah.',
+      meaning:
+        'The Guru is Brahma (the creator within Hindu Trinity); the Guru is Vishnu (the preserver); the Guru is Shiva (the final dissolver of the universe); the Guru alone is the Supreme Brahman, The Absolute. To Him, the great Guru, I offer my salutation.',
     },
     {
-      badge: '4. सरस्वती प्रार्थना (Prayer to Saraswati)',
-      title: 'सरस्वती नमस्तुभ्यं (Saraswati Namastubhyam)',
-      verse: 'सरस्वती नमस्तुभ्यं वरदे कामरूपिणीं । विद्यारम्भं करिष्यामि सिद्धिर्भवतु मे सदा ॥',
-      meaning: 'Prayer for wisdom, clarity, and success as students begin their lessons.',
+      badge: '4. ईश्वर प्रार्थना (Prayer to God)',
+      verse: 'त्वमेव माता च पिता त्वमेव, त्वमेव बंधुश्च सखा त्वमेव |\nत्वमेव विद्या द्रविणं त्वमेव, त्वमेव सर्व मम देव देव ||',
+      transliteration:
+        'Twameva mātāsh-cha pitā twameva, twmeva bandhush-cha sakhā twameva\ntwameva vidyā dravinam twameva, twameva sarvam mam deva deva.',
+      meaning:
+        'You are the father, you are the mother, you are the relative and you are the friend. You are one who gives all the knowledge. For me you are everything, supreme divinity - giver of everything that sustains and illuminates life.',
     },
     {
-      badge: '5. गायत्री मन्त्र (Gayatri Mantra)',
-      title: 'ॐ भूर्भुवः स्वः (Om Bhur Bhuvah Svah)',
-      verse: 'ॐ भूर्भुवः स्वः तत्सवितुर्वरेण्यं । भर्गो देवस्य धीमहि धियो यो नः प्रचोदयात् ॥',
-      meaning: 'Meditation on the divine light to illuminate and guide our intellect.',
+      badge: '5. सरस्वती प्रार्थना (Prayer to Saraswati, Goddess of Learning)',
+      verse: 'सरस्वती नमस्तुभ्यं, वरदे कामरूपिणीं ।\nविद्या रम्भं करिष्यामि, सिद्धिर्भवतु मे सदा ॥',
+      transliteration:
+        'Saraswati Namastubhayam Varde Kaamroopini,\nVidhyaaarambham Karishyaami Sidhirbhavatu May Sadaa',
+      meaning:
+        'Oh! Goddess Saraswati, my humble prostrations unto thee, who is the fulfiller of all wishes. I start my studies with thy worship and always pray for success.',
     },
     {
-      badge: '6. शान्ति पाठ (Peace Prayer)',
-      title: 'ॐ सहनाववतु (Om Sahana Vavatu)',
-      verse: 'ॐ सह नाववतु सह नौ भुनक्तु सह वीर्यं करवावहै । तेजस्वि नावधीतमस्तु मा विद्विषावहै ॥ ॐ शान्तिः शान्तिः शान्तिः ॥',
-      meaning: 'Prayer for harmony, shared energy, and mutual understanding between teacher and student.',
+      badge: '6. गायत्री मन्त्र (Gayatri Mantra)',
+      verse: 'ॐ भूर्भुवः स्वः तत् सवितुर्वरेण्यं |\nभर्गो देवस्य धीमहि | धियो यो नः प्रचोदयात् ||',
+      transliteration:
+        'Om bhūr bhuvaḥ svaḥ, tat savitur varenyam |\nbhargo devasya dhīmahi dhiyo, yo naḥ prachodayat ||',
+      meaning:
+        'O God, Thou art the giver of life, the remover of pain and sorrow, the bestower of happiness; O Creator of the Universe, may we receive Thy supreme, sin destroying light; may Thou guide our intellect in the right direction.',
     },
     {
-      badge: '7. बालविहार गीत एवं राष्ट्रगान (Balvihar Geet & National Anthems)',
-      title: 'ईश हमें देता है सबकुछ • वन्दे मातरम् • The Star-Spangled Banner • जन गण मन',
-      verse: 'Recited together during Balvihar assembly using the printed Balvihar Prayer Booklet.',
-      meaning: 'Students practice gratitude, service to others, and respect for both the United States and India.',
+      badge: '7. शान्ति पाठ (Peace Prayer)',
+      verse: 'ॐ सहनाववतु, सह नौ भुनक्तु, सहवीर्यंकरवावहै ।\nतेजस्विनावधीतमस्तु, मा विद्विषावहै ||\n|| ॐ शांतिः शांतिः शांतिः ||',
+      transliteration:
+        'Om sahanaa-vavatu saha nau bhunaktu saha veeryam karavaa-vahai |\nTejasvi naava-dheetam-astu maa vidvishaa-vahai ||\nOm Shaantih Shaantih Shaantih ||',
+      meaning: '',
+    },
+    {
+      badge: '8. वन्दे मातरम् (Vande Mataram)',
+      verse:
+        'वन्दे मातरम् सुजलां सुफलां मलयजशीतलाम्\nसस्य श्यामलां मातरम् |\nशुभ्र ज्योत्स्ना पुलकित यामिनीम्\nफुल्ल कुसुमित द्रुमदलशोभिनीम्,\nसुहासिनीं सुमधुर भाषिणीम्\nसुखदां वरदां मातरम् ||',
+      transliteration:
+        'Vande maataraM\nsujalaaM suphalaaM malayaja shiitalaaM\nSasyashyaamalaaM maataram ||\nShubhrajyotsnaa pulakitayaaminiiM\npullakusumita drumadala shobhiniiM\nsuhaasiniiM sumadhura bhaashhiNiiM\nsukhadaaM varadaaM maataraM ||',
+      meaning:
+        "Translation by Shree Aurobindo:\nMother, I bow to thee! Rich with thy hurrying streams, bright with orchard gleams, Cool with thy winds of delight, Dark fields waving Mother of might, Mother free.\nGlory of moonlight dreams, Over thy branches and lordly streams, Clad in thy blossoming trees, Mother, giver of ease, Laughing low and sweet! Mother I kiss thy feet, Speaker sweet and low! Mother, to thee I bow.",
+    },
+    {
+      badge: '9. गीत (Balvihar Geet)',
+      verse:
+        'ईश हमें देता है सबकुछ हम भी तो कुछ देना सीखें\n\nसूरज हमें रोशनी देता हवा नया जीवन देती है, भूख मिटाने को हम सब की धरती पर होती खेती है\nऔरों का भी हित हो जिसमे हम ऐसा कुछ करना सीखें ॥१॥\n\nगरमी की तपती दुपहर में, पेड़ सदा देते हैं छाया, सुमन सुगन्ध सदा देते हैं, हम सबको फूलों की माला\nत्यागी तरुओं के जीवन से, हम परहित कुछ करना सीखें ॥२॥\n\nजो अनपढ़ हैं उन्हें पढ़ायें, जो चुप हैं उनको वाणी दें, पिछड़ गये जो उन्हें बढ़ायें, समरसता का भाव जगा दें\nहम मेहनत के दीप जलाकर, नया उजाला करना सीखें ॥३॥\n\nईश हमें देता है सबकुछ हम भी तो कुछ देना सीखें',
+      transliteration:
+        'iiśa hame detā hai sabakucha hama bhī to kucha denā sīkheN\nsūraja hame rośanī detā havā nayā jīvana detī hai\nbhūkha mit āne ko hama saba kī dharatī para hotī khetī hai\nauromkā bhī hita ho jisame hama aisā kucha karanā sīkhe ||1||\ngaramī kī tapatī dupahara me peda sadā dete hai chāyā\nsumana sugandha sadā dete hai hama sabako phūlomkī mālā\ntyāgī taruoṁke jīvana se hama parahita kucha karanā sīkhe ||2||\njo anapadha hai unhe padhāye jo cupa hai unako vānī de\npichada gaye jo unhe badhāye samarasatā kā bhāva jagā de\nhama mehanata ke dīpa jalākara nayā ujālā karanā sīkhe ||3||',
+      meaning:
+        'Ishwar gives us everything; let us also learn to give something.\nSun gives us light, wind gives us new life, To extinguish our hunger, the earth gives us bountiful harvest. Let us learn from them and perform actions that will benefit others.\nIn the parched heat of the afternoon, the trees always give us shade. The fragrant flowers always give us sweet smelling garlands of flowers. Let us learn from the life of the ever-sacrificing trees, to work towards the welfare of everyone.\nLet us teach the un-lettered, let us give our voice to the silent, Let us encourage those who are left behind to come forward, Let us cultivate the feeling of equality in everyone, Let us light the lamp of hard work, and create a new light of awareness. Ishwar gives us everything; let us also learn to give to others.',
+    },
+    {
+      badge: '10. American National Anthem',
+      verse:
+        "O! Say can you see by the dawn's early light\nWhat so proudly we hailed at the twilight's last gleaming?\nWhose broad stripes and bright stars through the perilous fight,\nO'er the ramparts we watched were so gallantly streaming.\nAnd the rockets' red glare, the bombs bursting in air,\nGave proof through the night that our flag was still there.\nO! Say does that star-spangled banner yet wave\nO'er the land of the free and the home of the brave?",
+      transliteration: '',
+      meaning: '',
+    },
+    {
+      badge: '11. Indian National Anthem',
+      verse:
+        'जन गण मन अधिनायक जय हे\nभारत भाग्य विधाता\nपंजाब सिंध गुजरात मराठा\nद्राविड उत्कल वंग\nविंध्य हिमाचल यमुना गंगा\nउच्छल जलधि तरंग\nतव शुभ नामे जागे\nतव शुभ आशिष मागे\nगाहे तव जयगाथा\nजन गण मंगल दायक जय हे\nभारत भाग्य विधाता\nजय हे, जय हे, जय हे\nजय जय जय जय हे !',
+      transliteration:
+        'Jana gana mana adhināyaka jaya he\nBhārata bhāgya vidhātā\nPunjāba Sindha Gujarāta Marāṭhā\nDravida Utkala Vanga\nVindhya Himācala Yamunā Gangā\nUcchala jaladhi taranga\nTava śubha nāme jāge\nTava śubha āśişa māge\nGāhe tava jaya gāthā\nJana gana mangala dāyaka jaya he\nBhārata bhāgya vidhātā\nJaya he jaya he jaya he\nJaya jaya jaya jaya he',
+      meaning: '',
+    },
+    {
+      badge: '12. Closing Prayer (समापन प्रार्थना)',
+      verse:
+        'ॐ पूर्णमदः पूर्णमिदं पूर्णात्पूर्णमुदच्यते ।\nपूर्णस्य पूर्णमादाय पूर्णमेवावशिष्यते ॥\nॐ शान्तिः शान्तिः शान्तिः ॥',
+      transliteration:
+        'Om Puurnnam-Adah Puurnnam-Idam Puurnnaat-Puurnnam-Udacyate |\nPuurnnasya Puurnnam-Aadaaya Puurnnam-Eva-Avashissyate ||\nOm Shaantih Shaantih Shaantih ||',
+      meaning:
+        'Om, That (Outer World) is Purna (Full with Divine Consciousness); This (Inner World) is also Purna (Full with Divine Consciousness); From Purna is manifested Purna (From the Fullness of Divine Consciousness the World is manifested), Taking Purna from Purna, Purna indeed remains (Because Divine Consciousness is Non-Dual and Infinite), Om, Peace, Peace, Peace.',
+    },
+  ];
+
+  // Major Hindu Festivals (2026–2027 School Year)
+  const festivalsData = [
+    {
+      name: 'Raksha Bandhan (रक्षा बंधन)',
+      date: 'Aug 28, 2026 • Aug 16, 2027',
+      description: 'Celebrates the bond of protection, love, and mutual care between siblings, traditionally marked by tying a rakhi.',
+    },
+    {
+      name: 'Krishna Janmashtami (कृष्ण जन्माष्टमी)',
+      date: 'Sep 4, 2026 • Aug 25, 2027',
+      description: 'Celebrates the birth of Lord Krishna with fasting, devotional singing, dramatic reenactments, and midnight worship.',
+    },
+    {
+      name: 'Ganesh Chaturthi (गणेश चतुर्थी)',
+      date: 'Sep 14, 2026 • Sep 3, 2027',
+      description: 'Honors the birth of Lord Ganesha, the remover of obstacles and patron of wisdom and new beginnings.',
+    },
+    {
+      name: 'Sharad Navaratri (शारदीय नवरात्रि)',
+      date: 'Oct 11–19, 2026 • Sep 30–Oct 8, 2027',
+      description: 'A nine-night festival honoring the Divine Feminine in the forms of Durga, Lakshmi, and Saraswati.',
+    },
+    {
+      name: 'Vijayadashami / Dussehra (दशहरा)',
+      date: 'Oct 20, 2026 • Oct 9, 2027',
+      description: "Celebrates the victory of good over evil, associated with Lord Rama's victory over Ravana and Goddess Durga's victory over Mahishasura.",
+    },
+    {
+      name: 'Diwali / Deepavali (दीपावली)',
+      date: 'Nov 8, 2026 • Oct 28–29, 2027',
+      description: 'The Festival of Lights, marked by prayer, oil lamps (diyas), sweets, family gatherings, and the triumph of light over darkness.',
+    },
+    {
+      name: 'Makar Sankranti / Pongal (मकर संक्रांति)',
+      date: 'Jan 14, 2027',
+      description: "A joyful harvest festival marking the sun's northward transit into Capricorn, celebrated with kite flying, sweets, and thanksgiving.",
+    },
+    {
+      name: 'Vasant Panchami (वसंत पंचमी)',
+      date: 'Feb 11, 2027',
+      description: 'Welcomes spring and honors Goddess Saraswati, the deity of knowledge, learning, music, and the arts.',
+    },
+    {
+      name: 'Maha Shivaratri (महा शिवरात्रि)',
+      date: 'Mar 6, 2027',
+      description: 'A major night of devotion to Lord Shiva, often observed with fasting, prayer, meditation, and night-long vigils.',
+    },
+    {
+      name: 'Holi (होली)',
+      date: 'Mar 22, 2027 (Holika Dahan: Mar 21)',
+      description: 'The Festival of Colors, celebrating spring, renewal, community, and the triumph of good over evil.',
+    },
+    {
+      name: 'Ugadi / Gudi Padwa (उगादी / गुड़ी पड़वा)',
+      date: 'Apr 7, 2027',
+      description: 'Traditional Lunar New Year celebrations observed in several Indian states, marking the beginning of Chaitra Navratri.',
+    },
+    {
+      name: 'Vaisakhi / Baisakhi (बैसाखी)',
+      date: 'Apr 14, 2027',
+      description: 'A spring harvest festival and solar New Year observance celebrated widely in both Hindu and Sikh traditions.',
+    },
+    {
+      name: 'Ram Navami (राम नवमी)',
+      date: 'Apr 14, 2027',
+      description: 'Celebrates the birth of Lord Rama, the seventh avatar of Vishnu and central figure of the Ramayana.',
+    },
+    {
+      name: 'Guru Purnima (गुरु पूर्णिमा)',
+      date: 'Jul 18, 2027',
+      description: 'A day dedicated to honoring and expressing gratitude to spiritual teachers, gurus, and mentors.',
+    },
+  ];
+
+  // Contact directory from school administration
+  const contactDirectory = [
+    {
+      name: 'Jayant Daftardar',
+      position: 'Admin & Teacher',
+      email: 'daftardarj@yahoo.com',
+      phone: '(404) 200-8437',
+    },
+    {
+      name: 'Smita Daftardar',
+      position: 'Admin & Teacher',
+      email: 'smita_daftardar@yahoo.com',
+      phone: '(678) 308-1010',
+    },
+    {
+      name: 'Manju Tiwari',
+      position: 'Admin & Teacher',
+      email: 'msrtiwari@gmail.com',
+      phone: '(678) 576-8513',
+    },
+    {
+      name: 'Devansh Singh',
+      position: 'Website Creator, Architect, and Teacher Assistant',
+      email: 'devanshs905@gmail.com',
+      phone: '(470) 841-0477',
     },
   ];
 
@@ -722,7 +989,7 @@ function Dashboard({ role, username, userId }) {
 
   const activeDateData = classAgendaDates.find((d) => d.label === selectedDateTab) || classAgendaDates[0];
   const currentMonthData = fullCalendarMonths[calendarMonthIndex];
-  const activeClassSelected = classLevels.includes(selectedSubItem) ? selectedSubItem : 'Class 201';
+  const activeClassSelected = classLevels.includes(selectedSubItem) ? selectedSubItem : 'Class 201B';
   const activeRoster = classRosters[activeClassSelected] || [];
 
   // Custom saved planner entry for the currently selected class & date
@@ -831,6 +1098,14 @@ function Dashboard({ role, username, userId }) {
 
   const { headers, boxes } = renderCalendarBoxes();
 
+  if (authChecking || !isAuthenticated) {
+    return (
+      <div style={{ padding: '40px', textAlign: 'center', fontFamily: 'sans-serif' }}>
+        Checking sign-in status...
+      </div>
+    );
+  }
+
   return (
     <div className="portal-container">
       {/* Top Header */}
@@ -890,29 +1165,33 @@ function Dashboard({ role, username, userId }) {
                     handleItemClick('Class', lvl);
                   }}
                 >
-                  {lvl} (कक्षा {lvl.replace('Class ', '')})
+                  {lvl === 'Gujarati' ? 'Gujarati (गुजराती)' : `${lvl} (कक्षा ${lvl.replace('Class ', '')})`}
                 </div>
               ))}
             </div>
           </div>
 
-          <div className={`nav-item dropdown ${activeTab === 'Attendance' ? 'active' : ''}`}>
-            <span>Attendance (उपस्थिति) ▾</span>
-            <div className="dropdown-menu">
-              {classLevels.map((lvl) => (
-                <div
-                  key={lvl}
-                  className="dropdown-link"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleItemClick('Attendance', lvl);
-                  }}
-                >
-                  {lvl} (उपस्थिति {lvl.replace('Class ', '')})
-                </div>
-              ))}
+          {canViewAttendance && (
+            <div className={`nav-item dropdown ${activeTab === 'Attendance' ? 'active' : ''}`}>
+              <span>Attendance (उपस्थिति) ▾</span>
+              <div className="dropdown-menu">
+                {classLevels.map((lvl) => (
+                  <div
+                    key={lvl}
+                    className="dropdown-link"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleItemClick('Attendance', lvl);
+                    }}
+                  >
+                    {lvl === 'Gujarati'
+                      ? 'Gujarati (उपस्थिति गुजराती)'
+                      : `${lvl} (उपस्थिति ${lvl.replace('Class ', '')})`}
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
           <div className={`nav-item dropdown ${activeTab === 'Extracurriculars' ? 'active' : ''}`}>
             <span>Extracurriculars (पाठ्येतर गतिविधियाँ) ▾</span>
@@ -986,7 +1265,13 @@ function Dashboard({ role, username, userId }) {
               : activeTab === 'Attendance'
               ? `${activeClassSelected} Attendance (उपस्थिति ${activeClassSelected.replace('Class ', '')})`
               : activeTab === 'Class'
-              ? `${activeClassSelected} Agenda (कक्षा ${activeClassSelected.replace('Class ', '')} पाठ्यक्रम)`
+              ? `${activeClassSelected} Agenda (${activeClassSelected === 'Gujarati' ? 'गुजराती' : `कक्षा ${activeClassSelected.replace('Class ', '')}`} पाठ्यक्रम)`
+              : activeTab === 'Extracurriculars' && selectedSubItem === 'Festivals'
+              ? 'Major Hindu Festivals (प्रमुख हिंदू त्योहार)'
+              : activeTab === 'Extracurriculars' && selectedSubItem === 'SAC'
+              ? 'Support A Child — SAC (एसएसी)'
+              : activeTab === 'Extracurriculars' && selectedSubItem === 'Annual Function'
+              ? 'Annual Function (वार्षिक समारोह)'
               : activeTab === 'Resources' && selectedSubItem === 'Prayers'
               ? 'Balvihar Prayers (बालविहार प्रार्थना पुस्तिका)'
               : activeTab === 'Resources' && selectedSubItem === 'Spelling Bee'
@@ -995,6 +1280,8 @@ function Dashboard({ role, username, userId }) {
               ? 'Sample Exams & Model Papers (नमूना परीक्षा)'
               : activeTab === 'Resources' && selectedSubItem === 'Study Links'
               ? 'Helpful Study Links & Practice Games (अध्ययन लिंक एवं शब्दावली)'
+              : activeTab === 'Contact'
+              ? 'Contact Us (संपर्क करें)'
               : selectedSubItem || activeTab}
           </h2>
 
@@ -1127,7 +1414,7 @@ function Dashboard({ role, username, userId }) {
                       className={`exam-class-pill ${sampleExamClass === lvl ? 'active' : ''}`}
                       onClick={() => setSampleExamClass(lvl)}
                     >
-                      {lvl} (कक्षा {lvl.replace('Class ', '')})
+                      {lvl === 'Gujarati' ? 'Gujarati (गुजराती)' : `${lvl} (कक्षा ${lvl.replace('Class ', '')})`}
                     </button>
                   ))}
                 </div>
@@ -1148,8 +1435,8 @@ function Dashboard({ role, username, userId }) {
                   </button>
                 </div>
 
-                {/* Class 201 Content */}
-                {sampleExamClass === 'Class 201' ? (
+                {/* Class 201A / 201B Content */}
+                {sampleExamClass === 'Class 201A' || sampleExamClass === 'Class 201B' ? (
                   sampleExamPart === 'oral' ? (
                     <div className="model-paper-card">
                       <div className="model-paper-header">
@@ -1258,8 +1545,8 @@ function Dashboard({ role, username, userId }) {
                     </div>
                   ) : (
                     <div className="model-paper-card empty-exam-state">
-                      <h3>Hindi 201 Model Paper — Written Exam (लिखित परीक्षा)</h3>
-                      <p>The Class 201 Written Exam sample paper has not been uploaded yet. Please check back closer to the exam date.</p>
+                      <h3>{sampleExamClass} Model Paper — Written Exam (लिखित परीक्षा)</h3>
+                      <p>The {sampleExamClass} Written Exam sample paper has not been uploaded yet. Please check back closer to the exam date.</p>
                     </div>
                   )
                 ) : (
@@ -1283,13 +1570,31 @@ function Dashboard({ role, username, userId }) {
                 {prayerEntries.map((item, index) => (
                   <div key={index} className="prayer-card">
                     <div className="prayer-badge">{item.badge}</div>
-                    <h3 className="prayer-title">{item.title}</h3>
-                    <div className={`prayer-verse ${item.centered ? 'centered-verse' : ''}`}>
+                    <div
+                      className={`prayer-verse ${item.centered ? 'centered-verse' : ''}`}
+                      style={{ whiteSpace: 'pre-line', marginTop: '12px' }}
+                    >
                       {item.verse}
                     </div>
-                    <div className="prayer-meaning">
-                      <strong>Summary:</strong> {item.meaning}
-                    </div>
+                    {item.transliteration && (
+                      <div
+                        className="prayer-transliteration"
+                        style={{
+                          whiteSpace: 'pre-line',
+                          fontStyle: 'italic',
+                          color: '#555',
+                          marginTop: '10px',
+                          lineHeight: '1.55',
+                        }}
+                      >
+                        {item.transliteration}
+                      </div>
+                    )}
+                    {item.meaning && (
+                      <div className="prayer-meaning" style={{ whiteSpace: 'pre-line', marginTop: '10px' }}>
+                        <strong>Meaning:</strong> {item.meaning}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1512,143 +1817,151 @@ function Dashboard({ role, username, userId }) {
                 )}
               </div>
             ) : activeTab === 'Attendance' ? (
-              /* 5. Attendance Table (Editable by Admins, Teachers & Teacher Assistants) */
-              <div className="attendance-view-container">
-                <div className="attendance-header-meta">
-                  <div>
-                    <p className="attendance-subtitle">
-                      Attendance Record for {activeClassSelected} (उपस्थिति अभिलेख — {activeRoster.length} Students)
-                    </p>
-                    <small className="privacy-notice-text">
-                      🔒 Personal information (names &amp; emails) is hidden behind Student IDs.
-                    </small>
-                  </div>
+              canViewAttendance ? (
+                /* 5. Attendance Table (Teachers & Admins Only) */
+                <div className="attendance-view-container">
+                  <div className="attendance-header-meta">
+                    <div>
+                      <p className="attendance-subtitle">
+                        Attendance Record for {activeClassSelected} (उपस्थिति अभिलेख — {activeRoster.length}{' '}
+                        {activeRoster.length === 1 ? 'Student' : 'Students'})
+                      </p>
+                      <small className="privacy-notice-text">
+                        🔒 Personal information (names &amp; emails) is hidden behind Student IDs.
+                      </small>
+                    </div>
 
-                  <div className="attendance-controls-group">
-                    {canEditAttendance && (
-                      <>
-                        <span className="save-status-pill">{saveStatus}</span>
-                        <button
-                          className="privacy-toggle-btn"
-                          onClick={() => setShowStudentInfo(!showStudentInfo)}
-                        >
-                          {showStudentInfo ? '🙈 Hide Personal Info' : '👁️ Reveal Names & Emails (Staff)'}
-                        </button>
-                      </>
-                    )}
-
-                    <div
-                      className={`role-permission-tag ${
-                        canEditAttendance ? 'perm-allowed' : 'perm-locked'
-                      }`}
-                    >
-                      {canEditAttendance ? (
-                        <span>✏️ Edit Access Granted ({resolvedRole})</span>
-                      ) : (
-                        <span>🔒 View-Only Mode (Staff Only)</span>
+                    <div className="attendance-controls-group">
+                      {canEditAttendance && (
+                        <>
+                          <span className="save-status-pill">{saveStatus}</span>
+                          <button
+                            className="privacy-toggle-btn"
+                            onClick={() => setShowStudentInfo(!showStudentInfo)}
+                          >
+                            {showStudentInfo ? '🙈 Hide Personal Info' : '👁️ Reveal Names & Emails (Staff)'}
+                          </button>
+                        </>
                       )}
+
+                      <div
+                        className={`role-permission-tag ${
+                          canEditAttendance ? 'perm-allowed' : 'perm-locked'
+                        }`}
+                      >
+                        {canEditAttendance ? (
+                          <span>✏️ Edit Access Granted ({resolvedRole})</span>
+                        ) : (
+                          <span>🔒 View-Only Mode (Staff Only)</span>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                {/* Quick Class Switcher Pills inside Attendance */}
-                <div className="exam-class-selector">
-                  {classLevels.map((lvl) => (
-                    <button
-                      key={lvl}
-                      className={`exam-class-pill ${activeClassSelected === lvl ? 'active' : ''}`}
-                      onClick={() => setSelectedSubItem(lvl)}
-                    >
-                      {lvl} (कक्षा {lvl.replace('Class ', '')})
-                    </button>
-                  ))}
-                </div>
+                  {/* Quick Class Switcher Pills inside Attendance */}
+                  <div className="exam-class-selector">
+                    {classLevels.map((lvl) => (
+                      <button
+                        key={lvl}
+                        className={`exam-class-pill ${activeClassSelected === lvl ? 'active' : ''}`}
+                        onClick={() => setSelectedSubItem(lvl)}
+                      >
+                        {lvl === 'Gujarati' ? 'Gujarati (गुजराती)' : `${lvl} (कक्षा ${lvl.replace('Class ', '')})`}
+                      </button>
+                    ))}
+                  </div>
 
-                <div className="table-responsive">
-                  <table className="attendance-table">
-                    <thead>
-                      <tr>
-                        <th className="student-col">
-                          {canEditAttendance && showStudentInfo
-                            ? 'Student ID & Info'
-                            : 'Student ID (विद्यार्थी पहचान संख्या)'}
-                        </th>
-                        {attendanceDates.map((d) => (
-                          <th key={d.date} className="date-col">
-                            <div>{d.date}</div>
-                            <small className="th-hindi">{d.hindiDate}</small>
+                  <div className="table-responsive">
+                    <table className="attendance-table">
+                      <thead>
+                        <tr>
+                          <th className="student-col">
+                            {canEditAttendance && showStudentInfo
+                              ? 'Student ID & Info'
+                              : 'Student ID (विद्यार्थी पहचान संख्या)'}
                           </th>
-                        ))}
-                        <th className="total-col">
-                          <div>Total Attendance</div>
-                          <small className="th-hindi">कुल उपस्थिति</small>
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {activeRoster.map((student) => {
-                        const totalClasses = attendanceDates.length;
-                        const presentCount = attendanceDates.reduce(
-                          (count, d) => count + (attendanceRecords[student.id]?.[d.date] ? 1 : 0),
-                          0
-                        );
+                          {attendanceDates.map((d) => (
+                            <th key={d.date} className="date-col">
+                              <div>{d.date}</div>
+                              <small className="th-hindi">{d.hindiDate}</small>
+                            </th>
+                          ))}
+                          <th className="total-col">
+                            <div>Total Attendance</div>
+                            <small className="th-hindi">कुल उपस्थिति</small>
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {activeRoster.map((student) => {
+                          const totalClasses = attendanceDates.length;
+                          const presentCount = attendanceDates.reduce(
+                            (count, d) => count + (attendanceRecords[student.id]?.[d.date] ? 1 : 0),
+                            0
+                          );
 
-                        return (
-                          <tr key={student.id}>
-                            <td className="student-name-cell">
-                              <div className="student-id-badge">{student.id}</div>
-                              {canEditAttendance && showStudentInfo && (
-                                <div className="staff-revealed-details">
-                                  <div
-                                    className={`staff-revealed-name ${
-                                      student.isPlaceholder ? 'placeholder-student-name' : ''
-                                    }`}
-                                  >
-                                    {student.name}
+                          return (
+                            <tr key={student.id}>
+                              <td className="student-name-cell">
+                                <div className="student-id-badge">{student.id}</div>
+                                {canEditAttendance && showStudentInfo && (
+                                  <div className="staff-revealed-details">
+                                    <div
+                                      className={`staff-revealed-name ${
+                                        student.isPlaceholder ? 'placeholder-student-name' : ''
+                                      }`}
+                                    >
+                                      {student.name}
+                                    </div>
+                                    <div className="student-email-sub">{student.email}</div>
                                   </div>
-                                  <div className="student-email-sub">{student.email}</div>
-                                </div>
-                              )}
-                            </td>
-                            {attendanceDates.map((d) => {
-                              const isPresent = !!attendanceRecords[student.id]?.[d.date];
-                              return (
-                                <td key={d.date} className="status-cell">
-                                  <label
-                                    className={`checkbox-label-container ${
-                                      !canEditAttendance ? 'disabled-cursor' : ''
-                                    }`}
-                                    title={
-                                      canEditAttendance
-                                        ? isPresent
-                                          ? 'Mark Absent'
-                                          : 'Mark Present'
-                                        : 'Locked: View-only'
-                                    }
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      className="attendance-checkbox"
-                                      checked={isPresent}
-                                      disabled={!canEditAttendance}
-                                      onChange={() => handleCheckboxToggle(student.id, d.date)}
-                                    />
-                                  </label>
-                                </td>
-                              );
-                            })}
-                            <td className="total-attendance-cell">
-                              <span className="total-attendance-badge">
-                                {presentCount} / {totalClasses}
-                              </span>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                                )}
+                              </td>
+                              {attendanceDates.map((d) => {
+                                const isPresent = !!attendanceRecords[student.id]?.[d.date];
+                                return (
+                                  <td key={d.date} className="status-cell">
+                                    <label
+                                      className={`checkbox-label-container ${
+                                        !canEditAttendance ? 'disabled-cursor' : ''
+                                      }`}
+                                      title={
+                                        canEditAttendance
+                                          ? isPresent
+                                            ? 'Mark Absent'
+                                            : 'Mark Present'
+                                          : 'Locked: View-only'
+                                      }
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        className="attendance-checkbox"
+                                        checked={isPresent}
+                                        disabled={!canEditAttendance}
+                                        onChange={() => handleCheckboxToggle(student.id, d.date)}
+                                      />
+                                    </label>
+                                  </td>
+                                );
+                              })}
+                              <td className="total-attendance-cell">
+                                <span className="total-attendance-badge">
+                                  {presentCount} / {totalClasses}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="notice-card">
+                  <h3>Access Restricted (प्रवेश प्रतिबंधित)</h3>
+                  <p>Attendance records are only visible to Teachers and Admins.</p>
+                </div>
+              )
             ) : activeTab === 'Calendar' ? (
               /* 6. Calendar View */
               <div className="calendar-interactive-wrapper">
@@ -1723,7 +2036,7 @@ function Dashboard({ role, username, userId }) {
                         setIsEditingAgenda(false);
                       }}
                     >
-                      {lvl} (कक्षा {lvl.replace('Class ', '')})
+                      {lvl === 'Gujarati' ? 'Gujarati (गुजराती)' : `${lvl} (कक्षा ${lvl.replace('Class ', '')})`}
                     </button>
                   ))}
                 </div>
@@ -1835,7 +2148,7 @@ function Dashboard({ role, username, userId }) {
                   ) : savedCustomEntry ? (
                     <div className="date-content-panel">
                       <h3 className="hindi-title">
-                        बालविहार कक्षा {activeClassSelected.replace('Class ', '')} — {activeDateData.hindiLabel}
+                        बालविहार {activeClassSelected === 'Gujarati' ? 'गुजराती' : `कक्षा ${activeClassSelected.replace('Class ', '')}`} — {activeDateData.hindiLabel}
                       </h3>
                       {savedCustomEntry.lessonTitle && (
                         <p className="lesson-badge">{savedCustomEntry.lessonTitle}</p>
@@ -1866,12 +2179,12 @@ function Dashboard({ role, username, userId }) {
                         Last updated by {savedCustomEntry.updatedBy} on {savedCustomEntry.updatedAt}
                       </div>
                     </div>
-                  ) : activeClassSelected === 'Class 201' ? (
+                  ) : (activeClassSelected === 'Class 201A' || activeClassSelected === 'Class 201B') && activeDateData.content ? (
                     activeDateData.content
                   ) : (
                     <div className="date-content-panel">
                       <h3 className="hindi-title">
-                        बालविहार कक्षा {activeClassSelected.replace('Class ', '')} — {activeDateData.hindiLabel}
+                        बालविहार {activeClassSelected === 'Gujarati' ? 'गुजराती' : `कक्षा ${activeClassSelected.replace('Class ', '')}`} — {activeDateData.hindiLabel}
                       </h3>
                       <div className="info-box" style={{ marginTop: '14px', marginBottom: 0 }}>
                         <p>
@@ -1886,8 +2199,169 @@ function Dashboard({ role, username, userId }) {
                   )}
                 </div>
               </div>
+            ) : activeTab === 'Extracurriculars' && selectedSubItem === 'Festivals' ? (
+              /* 8. Festivals Section */
+              <div className="prayers-container">
+                <div className="prayers-header-card">
+                  <div className="vhpa-badge">2026–2027 Academic Year • US Dates</div>
+                  <h3 className="prayers-main-title">Major Hindu Festivals (प्रमुख हिंदू त्योहार)</h3>
+                  <p className="prayers-subtitle">
+                    Dates may vary by one day depending on local time zone and temple panchang.
+                  </p>
+                </div>
+
+                {festivalsData.map((festival, idx) => (
+                  <div key={idx} className="prayer-card">
+                    <div className="prayer-badge">{festival.date}</div>
+                    <h3 className="prayer-title">{festival.name}</h3>
+                    <div className="prayer-meaning">{festival.description}</div>
+                  </div>
+                ))}
+              </div>
+            ) : activeTab === 'Extracurriculars' && selectedSubItem === 'SAC' ? (
+              /* 9. SAC (Support A Child) Section */
+              <div className="prayers-container">
+                <div className="prayers-header-card">
+                  <div className="vhpa-badge">Mandatory, Graded Activity • Part of Balvihar Curriculum</div>
+                  <h3 className="prayers-main-title">Support A Child — SAC (एसएसी)</h3>
+                  <p className="prayers-subtitle">
+                    A Seva initiative of World Hindu Council of America (VHPA) — “Education Builds A Strong Nation”
+                  </p>
+                </div>
+
+                {/* Program Overview Card */}
+                <div className="prayer-card">
+                  <div className="prayer-badge">Program Overview &amp; Curriculum</div>
+                  <h3 className="prayer-title">Balvihar &amp; Support A Child (SAC)</h3>
+                  <div className="prayer-meaning">
+                    Every year, Balvihar supports and participates in the Support A Child (SAC) program of VHPA. Students complete a Project Based Learning (PBL) task that helps them learn about Indian culture &amp; traditions as well as inculcates a sense of &quot;seva&quot; in them. Students will complete a short assignment based on the SAC awareness event. <strong>Note:</strong> The SAC event is part of the Balvihar curriculum, and is a <strong>mandatory, graded activity</strong>.
+                  </div>
+                </div>
+
+                {/* This Year's Event Card */}
+                <div className="prayer-card">
+                  <div className="prayer-badge">This Year&apos;s SAC Show</div>
+                  <h3 className="prayer-title">&ldquo;Rhythms of India&rdquo;</h3>
+                  <div className="prayer-meaning">
+                    This year, the SAC show <strong>&ldquo;Rhythms of India&rdquo;</strong> is showcasing Indian traditional dance forms. Entry to this show is <strong>free of charge for Balvihar families</strong>; however, registration is mandatory. For others, there is a <strong>$10 entry fee</strong>.
+                  </div>
+
+                  <div className="links-cards-grid" style={{ marginTop: '16px' }}>
+                    <a
+                      href="https://www.eventbrite.com/e/rhythms-of-india-with-aditi-dance-collective-tickets-1997937395533?aff=oddtdtcreator"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="resource-link-card"
+                    >
+                      <div className="link-card-badge badge-web">Balvihar Families • Free</div>
+                      <h4>Mandatory Registration (Eventbrite)</h4>
+                      <p>Reserve free entry for Balvihar families for &ldquo;Rhythms of India&rdquo; with Aditi Dance Collective.</p>
+                      <span className="link-action-text">Register on Eventbrite ↗</span>
+                    </a>
+
+                    <a
+                      href="https://www.paypal.com/ncp/payment/WVHGP8S4S7DN8"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="resource-link-card quizlet-card"
+                    >
+                      <div className="link-card-badge badge-quizlet">Non-Balvihar Guests • $10</div>
+                      <h4>Purchase Tickets (PayPal)</h4>
+                      <p>Entry tickets for guests and non-Balvihar families ($10 entry fee).</p>
+                      <span className="link-action-text">Buy Tickets on PayPal ↗</span>
+                    </a>
+                  </div>
+                </div>
+
+                {/* About SAC Card */}
+                <div className="prayer-card">
+                  <div className="prayer-badge">About SAC</div>
+                  <h3 className="prayer-title">Support A Child (VHPA Seva Initiative)</h3>
+                  <div className="prayer-meaning">
+                    Support A Child (SAC) is a Seva initiative of World Hindu Council of America (VHPA). SAC is based on the strong conviction that <strong>&ldquo;Education Builds A Strong Nation&rdquo;</strong> and is dedicated to providing meaningful education and vocational training to underprivileged children in Bharat. It is an initiative of VHPA, a non-profit organization to provide education, housing, food, health care, and good values to underprivileged children from rural and urban parts of India.
+                  </div>
+
+                  <div style={{ marginTop: '14px' }}>
+                    <a
+                      href="https://www.supportachildusa.org/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="resource-link-card"
+                      style={{ display: 'inline-block', minWidth: '260px' }}
+                    >
+                      <div className="link-card-badge badge-lit">Official Website</div>
+                      <h4>Support A Child USA</h4>
+                      <p>Learn more about SAC programs and how to get involved.</p>
+                      <span className="link-action-text">Visit supportachildusa.org ↗</span>
+                    </a>
+                  </div>
+                </div>
+              </div>
+            ) : activeTab === 'Extracurriculars' && selectedSubItem === 'Annual Function' ? (
+              /* 10. Annual Function Section */
+              <div className="prayers-container">
+                <div className="prayers-header-card">
+                  <div className="vhpa-badge">2026–2027 Academic Year • Save the Date</div>
+                  <h3 className="prayers-main-title">Annual Function (वार्षिक समारोह)</h3>
+                  <p className="prayers-subtitle">
+                    Date is set on the school calendar. All other event details are to be determined (TBD).
+                  </p>
+                </div>
+
+                <div className="prayer-card">
+                  <div className="prayer-badge">March 14, 2027</div>
+                  <h3 className="prayer-title">Annual Function (वार्षिक समारोह)</h3>
+                  <div className="prayer-meaning">
+                    <p><strong>Date:</strong> March 14, 2027 (१४ मार्च २०२७)</p>
+                    <p style={{ marginTop: '6px' }}><strong>Rehearsal Date:</strong> February 28, 2027 (TBD)</p>
+                    <p style={{ marginTop: '6px' }}><strong>Location / Venue:</strong> To be determined (TBD)</p>
+                    <p style={{ marginTop: '6px' }}><strong>Time &amp; Schedule:</strong> To be determined (TBD)</p>
+                    <p style={{ marginTop: '6px' }}><strong>Program Details &amp; Registration:</strong> To be determined (TBD)</p>
+                  </div>
+                </div>
+              </div>
+            ) : activeTab === 'Contact' ? (
+              /* 11. Contact Section */
+              <div className="prayers-container">
+                <div className="prayers-header-card">
+                  <div className="vhpa-badge">Balvihar Hindi School Atlanta • Directory</div>
+                  <h3 className="prayers-main-title">Contact Us (संपर्क करें)</h3>
+                  <p className="prayers-subtitle">
+                    Reach out to school administrators, teachers, or website support using the information below.
+                  </p>
+                </div>
+
+                <div className="prayer-card">
+                  <div className="table-responsive">
+                    <table className="attendance-table">
+                      <thead>
+                        <tr>
+                          <th>Name (नाम)</th>
+                          <th>Position (पद)</th>
+                          <th>Email (ईमेल)</th>
+                          <th>Phone Number (फ़ोन नंबर)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {contactDirectory.map((person, idx) => (
+                          <tr key={idx}>
+                            <td><strong>{person.name}</strong></td>
+                            <td>{person.position}</td>
+                            <td>
+                              <a href={`mailto:${person.email}`}>{person.email}</a>
+                            </td>
+                            <td>
+                              <a href={`tel:${person.phone.replace(/\D/g, '')}`}>{person.phone}</a>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
             ) : (
-              /* 8. Default View */
+              /* 12. Default View */
               <div>
                 <p className="welcome-instruction">
                   Welcome to the Balvihar Hindi School portal section (बालविहार हिंदी विद्यालय पोर्टल अनुभाग में आपका स्वागत है).
@@ -1900,7 +2374,10 @@ function Dashboard({ role, username, userId }) {
                       Submit weekly Hindi Reading Logs before Saturday 5:00 PM (शनिवार शाम 5:00 बजे से पहले साप्ताहिक हिंदी पठन लॉग जमा करें).
                     </li>
                     <li>
-                      Practice Vowel &amp; Consonant worksheets uploaded in Class section (कक्षा अनुभाग में अपलोड की गई स्वर और व्यंजन अभ्यास कार्यपत्रिका का अभ्यास करें).
+                      Submit Hindi homework and classwork in the next class (अगली कक्षा में हिंदी का गृहकार्य और कक्षा कार्य जमा करें).
+                    </li>
+                    <li>
+                      Practice the Balvihar assembly prayers in the Resources section (संसाधन अनुभाग में दी गई बालविहार प्रार्थनाओं का अभ्यास करें).
                     </li>
                   </ul>
                 </div>
